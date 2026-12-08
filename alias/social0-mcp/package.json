@@ -21,12 +21,12 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Abhishek-B-R/social0-mcp.git",
+    "url": "git+https://github.com/indiefleet/social0-mcp.git",
     "directory": "alias/social0-mcp"
   },
-  "homepage": "https://github.com/Abhishek-B-R/social0-mcp#readme",
+  "homepage": "https://github.com/indiefleet/social0-mcp#readme",
   "bugs": {
-    "url": "https://github.com/Abhishek-B-R/social0-mcp/issues"
+    "url": "https://github.com/indiefleet/social0-mcp/issues"
   },
   "dependencies": {
     "@social0/mcp": "0.5.0"

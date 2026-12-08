@@ -44,11 +44,11 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Abhishek-B-R/social0-mcp.git"
+    "url": "git+https://github.com/indiefleet/social0-mcp.git"
   },
-  "homepage": "https://github.com/Abhishek-B-R/social0-mcp#readme",
+  "homepage": "https://github.com/indiefleet/social0-mcp#readme",
   "bugs": {
-    "url": "https://github.com/Abhishek-B-R/social0-mcp/issues"
+    "url": "https://github.com/indiefleet/social0-mcp/issues"
   },
   "mcpName": "io.github.Abhishek-B-R/social0-mcp",
   "dependencies": {

@@ -32,19 +32,19 @@ Help users draft, schedule, and publish social posts via [Social0](https://socia
 
 **Prefer the `social0` CLI** whenever the agent has a shell (`npx social0` or a global `social0` install). Use **MCP tools already connected by the user** only when the host has no reliable shell. Use the **REST API** only if both CLI and MCP are unavailable.
 
-> **Freshness check**: If more than 30 days have passed since the `last-updated` date above, tell the user this skill may be outdated and point them to [CLI docs](https://docs.social0.app/docs/integrations/cli), [MCP docs](https://docs.social0.app/docs/integrations/mcp), or [github.com/Abhishek-B-R/social0-cli](https://github.com/Abhishek-B-R/social0-cli).
+> **Freshness check**: If more than 30 days have passed since the `last-updated` date above, tell the user this skill may be outdated and point them to [CLI docs](https://docs.social0.app/docs/integrations/cli), [MCP docs](https://docs.social0.app/docs/integrations/mcp), or [github.com/indiefleet/social0-cli](https://github.com/indiefleet/social0-cli).
 
 ## Keeping This Skill Updated
 
-**CLI**: [github.com/Abhishek-B-R/social0-cli](https://github.com/Abhishek-B-R/social0-cli) · npm [`social0`](https://www.npmjs.com/package/social0)  
-**MCP**: [github.com/Abhishek-B-R/social0-mcp](https://github.com/Abhishek-B-R/social0-mcp) · npm [`@social0/mcp`](https://www.npmjs.com/package/@social0/mcp)  
+**CLI**: [github.com/indiefleet/social0-cli](https://github.com/indiefleet/social0-cli) · npm [`social0`](https://www.npmjs.com/package/social0)  
+**MCP**: [github.com/indiefleet/social0-mcp](https://github.com/indiefleet/social0-mcp) · npm [`@social0/mcp`](https://www.npmjs.com/package/@social0/mcp)  
 **Docs**: [CLI](https://docs.social0.app/docs/integrations/cli) · [MCP](https://docs.social0.app/docs/integrations/mcp)  
 **Product**: [social0.app](https://social0.app)
 
 | Installation | How to update |
 |--------------|---------------|
 | MoltHub / ClawHub | Re-publish or pull latest skill version |
-| Cursor / Claude | Re-copy `skills/social0/` from [social0-cli](https://github.com/Abhishek-B-R/social0-cli) or [social0-mcp](https://github.com/Abhishek-B-R/social0-mcp) (same skill) |
+| Cursor / Claude | Re-copy `skills/social0/` from [social0-cli](https://github.com/indiefleet/social0-cli) or [social0-mcp](https://github.com/indiefleet/social0-mcp) (same skill) |
 | Manual | Pull latest from either repo |
 
 ## Credential & safety rules (mandatory)
