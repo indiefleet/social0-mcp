@@ -2,6 +2,12 @@
 
 All notable changes to the Social0 MCP server are documented here.
 
+## [0.6.2] - 2026-12-14
+
+### Changed
+
+- `social0://docs/pricing` lists the current plans: Free, Creator ($29/mo) and Agency ($59/mo), tax included
+
 ## [0.6.0] - 2026-11-23
 
 ### Added

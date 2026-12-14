@@ -72,11 +72,13 @@ Live reads (analytics + inbox) hit the networks at request time and are cached b
     mimeType: "text/markdown",
     text: `# Social0 pricing
 
-Free ($0): 3 accounts, 10 lifetime posts, API + MCP + CLI. No credit card.
-Starter ($9/mo or $99/yr): 5 accounts.
-Growth ($19/mo or $199/yr): 15 accounts, bulk tools, auto-repost, auto-plug.
-Pro ($35/mo or $349/yr): 50 accounts, teams.
-Max ($59/mo or $599/yr): highest account and API caps.
+Prices include tax. Paid plans have unlimited posts; the API, MCP and CLI are on every plan.
+
+Free ($0): 3 accounts, 10 lifetime posts, 60 API requests/hour. No credit card.
+Creator ($29/mo or $290/yr): 15 accounts, bulk tools, auto-repost, auto-plug, 1,000 API requests/hour.
+Agency ($59/mo or $590/yr): 59 accounts, then $1/mo (or $10/yr) per extra account with no cap; teams, 5,000 API requests/hour.
+
+Yearly = 10x monthly (2 months free). Starter, Growth, Pro and Max are closed to new customers; existing subscribers keep their plan and price.
 
 Full markdown: https://social0.app/pricing.md
 `,
