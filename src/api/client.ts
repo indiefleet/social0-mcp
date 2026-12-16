@@ -162,6 +162,18 @@ function errorMessage(body: ApiErrorBody | undefined, status: number): string {
   return `HTTP ${status}`;
 }
 
+/**
+ * `Code: Message` from an S3/R2 XML error body (e.g. SignatureDoesNotMatch,
+ * EntityTooLarge), so a failed storage PUT says why rather than only the
+ * status. Nothing else from the body is passed on.
+ */
+export function storageErrorReason(body: string): string | undefined {
+  const code = /<Code>([^<]{1,100})<\/Code>/.exec(body)?.[1]?.trim();
+  const message = /<Message>([^<]{1,300})<\/Message>/.exec(body)?.[1]?.trim();
+  if (code && message) return `${code}: ${message}`;
+  return code || message || undefined;
+}
+
 export class Social0ApiClient {
   /** Optional explicit key. When omitted, resolve per request via ALS / env. */
   private readonly apiKeyOverride: string | undefined;
@@ -214,7 +226,11 @@ export class Social0ApiClient {
       logVerbose(`PUT ${url}`, { status: response.status, latencyMs: Date.now() - started });
 
       if (!response.ok) {
-        throw new Social0ApiError(`Media upload failed with HTTP ${response.status}`, response.status);
+        const reason = storageErrorReason(await response.text().catch(() => ""));
+        throw new Social0ApiError(
+          `Media upload failed with HTTP ${response.status}${reason ? ` (${reason})` : ""}`,
+          response.status,
+        );
       }
     } catch (error) {
       if (error instanceof Social0ApiError) throw error;
