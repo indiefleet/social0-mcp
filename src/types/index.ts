@@ -120,7 +120,12 @@ export interface PlatformSuggestion {
 export interface ApiErrorBody {
   error?:
     | string
-    | { code?: string; message?: string; issues?: unknown; details?: { required_permission?: string } };
+    | {
+        code?: string;
+        message?: string;
+        issues?: unknown;
+        details?: { required_permission?: string; [key: string]: unknown };
+      };
   code?: string;
   message?: string;
 }
