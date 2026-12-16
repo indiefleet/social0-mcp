@@ -152,6 +152,25 @@ async function updateExistingPostTargets(input: {
   return null;
 }
 
+/**
+ * The model-facing note for a publish the API accepted. When only part of the
+ * fan-out could be queued the API sets `warning` and marks the other accounts
+ * failed on the post. That is not a plain success: the model has to tell the
+ * user, and must follow the job rather than publish again, which would post a
+ * second time to the accounts that were queued.
+ */
+function publishStartedMessage(started: string, result: { tracking_id: string; warning?: string }): {
+  message: string;
+  warning?: string;
+} {
+  const follow = `Use get_publish_status with tracking_id=${result.tracking_id} to monitor.`;
+  if (!result.warning) return { message: `${started} ${follow}` };
+  return {
+    warning: result.warning,
+    message: `Only part of this post was queued: ${result.warning} The accounts that were not queued are marked failed on the post. Tell the user which ones. Do not publish again to retry them: that would post a second time to the accounts that were queued. ${follow}`,
+  };
+}
+
 export async function handleListAccounts(): Promise<CallToolResult> {
   try {
     const accounts = await accountsApi.listAccounts();
@@ -310,7 +329,7 @@ export async function handlePublishPost(input: PublishPostInput): Promise<CallTo
       tracking_id: result.tracking_id,
       status: result.status,
       stream_url: result.stream_url,
-      message: `Publishing started. Use get_publish_status with tracking_id=${result.tracking_id} to monitor.`,
+      ...publishStartedMessage("Publishing started.", result),
     });
   } catch (error) {
     return handleApiError("publish post", error);
@@ -396,7 +415,7 @@ export async function handlePublishNow(input: PublishNowInput): Promise<CallTool
       tracking_id: result.tracking_id,
       status: result.status,
       stream_url: result.stream_url,
-      message: "Post created and publishing started.",
+      ...publishStartedMessage("Post created and publishing started.", result),
     });
   } catch (error) {
     return handleApiError("publish now", error);
@@ -557,9 +576,12 @@ export const handlePostAgain = (input: PostActionInput) =>
   jsonCall(
     "post again",
     () => postsApi.postAgain(input.post_id, input.idempotency_key),
-    (d: { tracking_id: string | null }) =>
+    (d: { tracking_id: string | null; warning?: string }) =>
       d.tracking_id
-        ? `Published as a new post. Use get_publish_status with tracking_id=${d.tracking_id} to monitor.`
+        ? publishStartedMessage("Published as a new post.", {
+            tracking_id: d.tracking_id,
+            ...(d.warning ? { warning: d.warning } : {}),
+          }).message
         : "New post created.",
   );
 

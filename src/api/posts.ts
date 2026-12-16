@@ -83,6 +83,8 @@ export async function publishPost(
   tracking_id: string;
   status: string;
   stream_url: string;
+  /** Set when only some accounts could be queued; the rest are marked failed. */
+  warning?: string;
 }> {
   return apiClient.post(`/posts/${postId}/publish`, undefined, {
     idempotencyKey: idempotencyKeyFor("publish_post", { post_id: postId }, idempotencyKey),
@@ -104,6 +106,8 @@ export async function publishNow(
   tracking_id: string;
   status: string;
   stream_url: string;
+  /** Set when only some accounts could be queued; the rest are marked failed. */
+  warning?: string;
 }> {
   return apiClient.post("/posts/publish", payload, {
     idempotencyKey: idempotencyKeyFor("publish_now", payload, idempotencyKey),
