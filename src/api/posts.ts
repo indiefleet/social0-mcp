@@ -94,6 +94,8 @@ export async function publishPost(
   tracking_id: string;
   status: string;
   stream_url: string;
+  /** Set when only some accounts could be queued; the rest are marked failed. */
+  warning?: string;
 }> {
   // The publish request body is empty, so the API's body check cannot tell two
   // calls apart. Without the changes in the derived key, a retry that fixed
@@ -123,6 +125,8 @@ export async function publishNow(
   tracking_id: string;
   status: string;
   stream_url: string;
+  /** Set when only some accounts could be queued; the rest are marked failed. */
+  warning?: string;
 }> {
   return apiClient.post("/posts/publish", payload, {
     idempotencyKey: idempotencyKeyFor("publish_now", payload, idempotencyKey),
