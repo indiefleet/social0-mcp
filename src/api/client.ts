@@ -39,7 +39,7 @@ export class Social0ApiError extends Error {
         this.retryAfterSec != null
           ? `Retry after ${this.retryAfterSec} seconds.`
           : "Wait about a minute before retrying.";
-      return `Rate limited by Social0 (${this.message}). ${wait} Live analytics and inbox reads share a per-minute budget; do not retry in a loop.`;
+      return `Rate limited by Social0 (${this.message}). ${wait} Publishing has an hourly budget shared with the dashboard, and live analytics and inbox reads a per-minute one; do not retry in a loop.`;
     }
     if (this.status === 403 && getRequestWorkspaceId()) {
       const details = typeof this.body?.error === "object" ? this.body.error.details : undefined;
@@ -55,6 +55,29 @@ export function retryAfterSeconds(header: string | null): number | undefined {
   const ms = parseRetryAfterMs(header);
   if (ms == null || !Number.isFinite(ms)) return undefined;
   return Math.max(1, Math.ceil(ms / 1000));
+}
+
+/**
+ * Longest Retry-After the client waits out by itself. The publish budget is
+ * hourly, so its Retry-After can be most of an hour: sleeping on that held
+ * the tool call open past every host's timeout, then sent the request anyway
+ * long after the model had given up (and possibly retried under a new
+ * derived idempotency key, which posts twice). Longer waits go back to the
+ * model as "retry after N seconds".
+ */
+export const MAX_AUTO_RETRY_WAIT_MS = 10_000;
+
+/**
+ * How long to wait before retrying a 429 in-process, or null to stop and
+ * report it. No header: exponential backoff (1s, 2s, 4s, capped at 8s).
+ */
+export function rateLimitBackoffMs(retryAfterHeader: string | null, attempt: number): number | null {
+  const retryAfter = parseRetryAfterMs(retryAfterHeader);
+  if (retryAfter == null || !Number.isFinite(retryAfter)) {
+    return Math.min(1000 * 2 ** attempt, 8000);
+  }
+  if (retryAfter > MAX_AUTO_RETRY_WAIT_MS) return null;
+  return Math.max(0, retryAfter);
 }
 
 type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -225,11 +248,12 @@ export class Social0ApiClient {
         });
 
         if (response.status === 429 && attempt < config.maxRetries) {
-          const retryAfter = parseRetryAfterMs(response.headers.get("retry-after"));
-          const backoff = retryAfter ?? Math.min(1000 * 2 ** attempt, 8000);
-          attempt += 1;
-          await sleep(backoff);
-          continue;
+          const backoff = rateLimitBackoffMs(response.headers.get("retry-after"), attempt);
+          if (backoff !== null) {
+            attempt += 1;
+            await sleep(backoff);
+            continue;
+          }
         }
 
         if (!response.ok) {
