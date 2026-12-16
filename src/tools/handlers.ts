@@ -330,12 +330,13 @@ export async function handleSchedulePost(input: SchedulePostInput): Promise<Call
 
     const result = await postsApi.schedulePost(input.post_id, {
       scheduledAt: input.scheduled_at,
+      ...(input.timezone !== undefined ? { timezone: input.timezone } : {}),
     });
 
     return jsonResult({
       success: true,
       ...result,
-      message: `Post scheduled for ${result.scheduled_at}.`,
+      message: `Post scheduled for ${result.scheduled_at} (UTC).`,
     });
   } catch (error) {
     return handleApiError("schedule post", error);
@@ -419,6 +420,7 @@ export async function handleScheduleContent(input: ScheduleContentInput): Promis
         content: input.content,
         platforms: accountIds,
         scheduledAt: input.scheduled_at,
+        ...(input.timezone !== undefined ? { timezone: input.timezone } : {}),
         ...(input.media ? { media: input.media } : {}),
         ...(input.platform_options ? { platform_options: input.platform_options } : {}),
       },
@@ -430,7 +432,7 @@ export async function handleScheduleContent(input: ScheduleContentInput): Promis
       post_id: result.post_id,
       scheduled_at: result.scheduled_at,
       status: result.status,
-      message: `Content created and scheduled for ${result.scheduled_at}.`,
+      message: `Content created and scheduled for ${result.scheduled_at} (UTC).`,
     });
   } catch (error) {
     return handleApiError("schedule content", error);

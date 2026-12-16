@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { scheduleTimeIssue } from "../lib/schedule-time.js";
 import { SUPPORTED_PLATFORMS, WEBHOOK_EVENTS } from "../types/index.js";
 
 export const platformSchema = z.enum(SUPPORTED_PLATFORMS);
@@ -78,18 +79,40 @@ export const publishPostInputSchema = z.object({
   idempotency_key: idempotencyKeySchema,
 });
 
-export const schedulePostInputSchema = z.object({
-  post_id: z.string().uuid().describe("Post ID to schedule"),
-  scheduled_at: z
-    .string()
-    .describe("ISO 8601 datetime for when to publish, e.g. 2026-07-12T09:00:00.000Z"),
-  platforms: z.array(z.string().min(1)).optional(),
-  media: z
-    .array(mediaIdSchema)
-    .optional()
-    .describe("Optional media IDs from upload_media to attach before scheduling"),
-  platform_options: platformOptionsSchema.optional(),
-});
+const scheduledAtSchema = z
+  .string()
+  .min(1)
+  .describe(
+    "When to publish, ISO 8601. With an offset it is an exact instant (2026-07-12T09:00:00Z, 2026-07-12T09:00:00-05:00). Without one, timezone is required.",
+  );
+
+const scheduleTimezoneSchema = z
+  .string()
+  .min(1)
+  .optional()
+  .describe(
+    'Only with a scheduled_at that has no offset: the IANA timezone it is in (e.g. America/New_York), or "default" for the user\'s Social0 timezone. Handles daylight saving.',
+  );
+
+/** Refuses an ambiguous or contradictory scheduled_at / timezone pair. */
+function checkScheduleTime(value: { scheduled_at: string; timezone?: string | undefined }, ctx: z.RefinementCtx) {
+  const issue = scheduleTimeIssue(value.scheduled_at, value.timezone);
+  if (issue) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["scheduled_at"], message: issue });
+}
+
+export const schedulePostInputSchema = z
+  .object({
+    post_id: z.string().uuid().describe("Post ID to schedule"),
+    scheduled_at: scheduledAtSchema,
+    timezone: scheduleTimezoneSchema,
+    platforms: z.array(z.string().min(1)).optional(),
+    media: z
+      .array(mediaIdSchema)
+      .optional()
+      .describe("Optional media IDs from upload_media to attach before scheduling"),
+    platform_options: platformOptionsSchema.optional(),
+  })
+  .superRefine(checkScheduleTime);
 
 export const uploadMediaInputSchema = z
   .object({
@@ -154,14 +177,17 @@ export const publishNowInputSchema = z.object({
   idempotency_key: idempotencyKeySchema,
 });
 
-export const scheduleContentInputSchema = z.object({
-  content: z.string().min(1).describe("Post caption"),
-  platforms: z.array(z.string().min(1)).min(1).describe("Target platforms or account IDs"),
-  scheduled_at: z.string().describe("ISO 8601 datetime to publish"),
-  media: z.array(mediaIdSchema).optional(),
-  platform_options: platformOptionsSchema.optional(),
-  idempotency_key: idempotencyKeySchema,
-});
+export const scheduleContentInputSchema = z
+  .object({
+    content: z.string().min(1).describe("Post caption"),
+    platforms: z.array(z.string().min(1)).min(1).describe("Target platforms or account IDs"),
+    scheduled_at: scheduledAtSchema,
+    timezone: scheduleTimezoneSchema,
+    media: z.array(mediaIdSchema).optional(),
+    platform_options: platformOptionsSchema.optional(),
+    idempotency_key: idempotencyKeySchema,
+  })
+  .superRefine(checkScheduleTime);
 
 export const getPublishStatusInputSchema = z.object({
   tracking_id: z.string().uuid().describe("Tracking ID returned from publish operations"),
