@@ -73,6 +73,25 @@ describe("idempotency keys on create/publish tools", () => {
     assert.notEqual(keys[0], keys[2]);
   });
 
+  it("keys publish_post on what the call changed, so a fixed retry is not replayed", async () => {
+    const postId = "22222222-2222-4222-8222-222222222222";
+    await publishPost(postId, undefined, { media: ["m1"] });
+    await publishPost(postId, undefined, { media: ["m2"] });
+    await publishPost(postId, undefined, { platforms: ["acc-1"] });
+    await publishPost(postId, undefined, { media: ["m1"] });
+    assert.notEqual(keys[0], keys[1]);
+    assert.notEqual(keys[0], keys[2]);
+    // The same call again is still a retry of the first.
+    assert.equal(keys[0], keys[3]);
+  });
+
+  it("keeps the post-id-only key for a publish_post call that changes nothing", async () => {
+    const postId = "22222222-2222-4222-8222-222222222222";
+    await publishPost(postId);
+    await publishPost(postId, undefined, {});
+    assert.equal(keys[0], keys[1]);
+  });
+
   it("uses the caller's key when one is given", async () => {
     await publishNow(payload, "agent-key-1");
     assert.equal(keys[0], "agent-key-1");

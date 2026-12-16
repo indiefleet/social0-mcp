@@ -303,7 +303,11 @@ export async function handlePublishPost(input: PublishPostInput): Promise<CallTo
     });
     if (updateError) return updateError;
 
-    const result = await postsApi.publishPost(input.post_id, input.idempotency_key);
+    const result = await postsApi.publishPost(input.post_id, input.idempotency_key, {
+      ...(input.platforms !== undefined ? { platforms: input.platforms } : {}),
+      ...(input.media !== undefined ? { media: input.media } : {}),
+      ...(input.platform_options !== undefined ? { platform_options: input.platform_options } : {}),
+    });
 
     return jsonResult({
       success: true,
