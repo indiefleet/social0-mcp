@@ -46,6 +46,7 @@ const workspaceInputSchema = z.object({ workspace_id: workspaceIdSchema });
 import { runWithWorkspaceId } from "../request-context.js";
 import { ACCOUNT_LEVEL_TOOLS, TOOL_DEFINITIONS, type ToolName } from "./definitions.js";
 import { registerMcpResources } from "../resources.js";
+import { SERVER_VERSION } from "../version.js";
 import {
   handleCreatePost,
   handleDeletePost,
@@ -163,7 +164,7 @@ export function createMcpServer(): Server {
   const server = new Server(
     {
       name: "social0-mcp",
-      version: "0.6.0",
+      version: SERVER_VERSION,
       title: "Social0",
       websiteUrl: "https://social0.app",
       icons: [
