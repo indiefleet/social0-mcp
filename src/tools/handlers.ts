@@ -261,6 +261,7 @@ export async function handleDeletePost(input: DeletePostInput): Promise<CallTool
 export async function handleListPosts(input: ListPostsInput): Promise<CallToolResult> {
   try {
     const listParams: Parameters<typeof postsApi.listPosts>[0] = { limit: input.limit };
+    if (input.page !== undefined) listParams.page = input.page;
     if (input.status !== undefined) listParams.status = input.status;
     if (input.platform !== undefined) listParams.platform = input.platform;
     if (input.search !== undefined) listParams.search = input.search;
@@ -281,8 +282,13 @@ export async function handleListPosts(input: ListPostsInput): Promise<CallToolRe
 
     const response = await postsApi.listPosts(listParams);
 
+    const { page, total, total_pages: totalPages } = response.pagination;
     if (response.data.length === 0) {
-      return textResult("No posts found matching your filters.");
+      return textResult(
+        total > 0
+          ? `No posts on page ${page}; there are ${total} matching posts on ${totalPages} page(s).`
+          : "No posts found matching your filters.",
+      );
     }
 
     const lines = response.data.map((p) =>
@@ -294,8 +300,10 @@ export async function handleListPosts(input: ListPostsInput): Promise<CallToolRe
       }),
     );
 
+    const more =
+      page < totalPages ? `\n\nMore posts: call list_posts again with page=${page + 1}.` : "";
     return textResult(
-      `Posts (${response.data.length} of ${response.pagination.total}):\n\n${lines.join("\n")}`,
+      `Posts (${response.data.length} of ${total}, page ${page} of ${totalPages}):\n\n${lines.join("\n")}${more}`,
     );
   } catch (error) {
     return handleApiError("list posts", error);
