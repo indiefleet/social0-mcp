@@ -6,7 +6,11 @@ export { guessMimeType, isUuid, sleep, formatToolError, logVerbose } from "./log
 
 const MAX_IMAGE_BYTES = 50 * 1024 * 1024;
 const MAX_VIDEO_BYTES = 500 * 1024 * 1024;
-const URL_FETCH_TIMEOUT_MS = 60_000;
+/** Longest wait for the response headers, and for each next chunk of the body. */
+const URL_IDLE_TIMEOUT_MS = 60_000;
+/** Redirect hops followed for a media URL; each hop's host is checked again. */
+const MAX_URL_REDIRECTS = 5;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 const ALLOWED_MIME = new Set([
   "image/jpeg",
@@ -25,6 +29,13 @@ export type ResolvedMediaFile = {
   size: number;
   source: "file_path" | "url" | "data";
 };
+
+/** Lowercased MIME type; the common non-standard `image/jpg` is read as `image/jpeg`. */
+export function normalizeMimeType(mimeType: string | null | undefined): string | undefined {
+  const value = mimeType?.split(";")[0]?.trim().toLowerCase();
+  if (!value) return undefined;
+  return value === "image/jpg" ? "image/jpeg" : value;
+}
 
 function maxBytesForMime(mimeType: string): number {
   return mimeType.startsWith("video/") ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES;
@@ -49,37 +60,140 @@ function assertSize(buffer: Buffer, mimeType: string): void {
   }
 }
 
-function filenameFromUrl(url: string): string {
-  try {
-    const pathname = new URL(url).pathname;
-    const name = basename(pathname);
-    if (name && name.includes(".")) return name;
-  } catch {
-    // fall through
-  }
-  return "download.bin";
+function filenameFromUrl(url: URL): string | null {
+  const name = basename(url.pathname);
+  return name && name.includes(".") ? name : null;
 }
 
-function isBlockedHostname(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+/** IPv4 dotted quad in a loopback, private, link-local, CGNAT or "this" network. */
+function isBlockedIpv4(host: string): boolean {
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!ipv4) return false;
+  const parts = ipv4.slice(1).map((p) => Number(p));
+  if (parts.some((n) => n > 255)) return true;
+  const [a, b] = parts as [number, number, number, number];
+  if (a === 0) return true;
+  if (a === 10) return true;
+  if (a === 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  // Carrier-grade NAT; some clouds serve instance metadata here (100.100.100.200).
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  return false;
+}
+
+/**
+ * IPv6 literal (brackets removed) that is unspecified, loopback, unique-local,
+ * link-local, or an IPv4-mapped address of a blocked IPv4 host. URL parsing
+ * normalizes `[::ffff:127.0.0.1]` to `[::ffff:7f00:1]`, so both forms are read.
+ */
+function isBlockedIpv6(host: string): boolean {
+  if (!host.includes(":")) return false;
+  if (host === "::" || host === "::1") return true;
+  const mapped = /^::ffff:(.+)$/.exec(host);
+  if (mapped?.[1]) {
+    const tail = mapped[1];
+    if (tail.includes(".")) return isBlockedIpv4(tail);
+    const hex = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(tail);
+    if (hex?.[1] && hex[2]) {
+      const hi = Number.parseInt(hex[1], 16);
+      const lo = Number.parseInt(hex[2], 16);
+      return isBlockedIpv4(`${hi >> 8}.${hi & 0xff}.${lo >> 8}.${lo & 0xff}`);
+    }
+    return true;
+  }
+  const first = host.split(":")[0] ?? "";
+  if (/^f[cd][0-9a-f]{0,2}$/.test(first) && first.length === 4) return true; // fc00::/7
+  if (/^fe[89ab][0-9a-f]$/.test(first)) return true; // fe80::/10
+  return false;
+}
+
+export function isBlockedHostname(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
   if (host === "localhost" || host.endsWith(".localhost") || host === "0.0.0.0") {
     return true;
   }
-  if (host === "::1") return true;
+  return isBlockedIpv4(host) || isBlockedIpv6(host);
+}
 
-  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
-  if (ipv4) {
-    const parts = ipv4.slice(1).map((p) => Number(p));
-    if (parts.some((n) => n > 255)) return true;
-    const [a, b] = parts as [number, number, number, number];
-    if (a === 10) return true;
-    if (a === 127) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 0) return true;
+/** A media URL refused or failed for a reason already worded for the model. */
+class MediaUrlError extends Error {
+  override name = "MediaUrlError";
+}
+
+function assertFetchableUrl(url: URL): void {
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new MediaUrlError("Only http(s) URLs are supported.");
   }
-  return false;
+  if (isBlockedHostname(url.hostname)) {
+    throw new MediaUrlError("URL host is not allowed (localhost / private network).");
+  }
+}
+
+/**
+ * GET a media URL, following redirects by hand so every hop's host is checked:
+ * with `redirect: "follow"` a public URL could bounce the server to a private
+ * address (cloud metadata, the user's LAN) and the bytes would be uploaded and
+ * possibly published. The caller owns `controller` (it aborts on idle).
+ */
+async function fetchPublicUrl(
+  start: URL,
+  controller: AbortController,
+): Promise<{ response: Response; finalUrl: URL }> {
+  let current = start;
+  for (let hop = 0; ; hop += 1) {
+    assertFetchableUrl(current);
+    const response = await fetch(current, {
+      method: "GET",
+      redirect: "manual",
+      signal: controller.signal,
+      headers: { Accept: "image/*,video/*,*/*" },
+    });
+    if (!REDIRECT_STATUSES.has(response.status)) return { response, finalUrl: current };
+
+    await response.body?.cancel().catch(() => undefined);
+    const location = response.headers.get("location");
+    if (!location) {
+      throw new MediaUrlError(`Download failed: HTTP ${response.status} redirect without a Location header.`);
+    }
+    if (hop >= MAX_URL_REDIRECTS) {
+      throw new MediaUrlError(`Download failed: more than ${MAX_URL_REDIRECTS} redirects.`);
+    }
+    try {
+      current = new URL(location, current);
+    } catch {
+      throw new MediaUrlError(`Download failed: invalid redirect Location "${location}".`);
+    }
+  }
+}
+
+/**
+ * The response body, refusing it once it passes `maxBytes` instead of holding
+ * an unbounded download in memory. `onChunk` runs per chunk (idle timer).
+ */
+async function readBodyCapped(
+  response: Response,
+  maxBytes: number,
+  tooLarge: () => Error,
+  onChunk: () => void,
+): Promise<Buffer> {
+  if (!response.body) return Buffer.alloc(0);
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    onChunk();
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      throw tooLarge();
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks, total);
 }
 
 export async function readLocalFile(filePath: string): Promise<ResolvedMediaFile> {
@@ -116,79 +230,99 @@ export async function readMediaFromUrl(
   } catch {
     throw new Error(`Invalid URL: ${url}`);
   }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new Error("Only http(s) URLs are supported.");
-  }
-  if (isBlockedHostname(parsed.hostname)) {
-    throw new Error("URL host is not allowed (localhost / private network).");
-  }
+  assertFetchableUrl(parsed);
 
+  // One deadline for the headers, then restarted on every body chunk, so a
+  // slow but moving download of a large video is not cut off while a stalled
+  // one cannot hang the tool call.
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), URL_FETCH_TIMEOUT_MS);
-  let response: Response;
+  let timer = setTimeout(() => controller.abort(), URL_IDLE_TIMEOUT_MS);
+  const touch = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => controller.abort(), URL_IDLE_TIMEOUT_MS);
+  };
+  const timedOut = () => new Error(`Timed out downloading media URL (no data for ${URL_IDLE_TIMEOUT_MS / 1000}s).`);
+
   try {
-    response = await fetch(url, {
-      method: "GET",
-      redirect: "follow",
-      signal: controller.signal,
-      headers: { Accept: "image/*,video/*,*/*" },
-    });
-  } catch (error) {
-    if (error instanceof Error && error.name === "AbortError") {
-      throw new Error("Timed out downloading media URL (60s).");
+    let fetched: { response: Response; finalUrl: URL };
+    try {
+      fetched = await fetchPublicUrl(parsed, controller);
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") throw timedOut();
+      if (error instanceof MediaUrlError) throw error;
+      throw new Error(
+        `Failed to download URL: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
-    throw new Error(
-      `Failed to download URL: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    const { response, finalUrl } = fetched;
+
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new Error(`Download failed with HTTP ${response.status} for ${url}`);
+    }
+
+    const filename =
+      options?.filename?.trim() || filenameFromUrl(parsed) || filenameFromUrl(finalUrl) || "download.bin";
+    const headerType = normalizeMimeType(response.headers.get("content-type"));
+    const mimeType =
+      normalizeMimeType(options?.mimeType) ||
+      guessMimeType(filename) ||
+      (headerType && ALLOWED_MIME.has(headerType) ? headerType : null);
+
+    if (!mimeType) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new Error(
+        `Could not determine media type for URL. Pass filename (e.g. photo.png) or mime_type.`,
+      );
+    }
+    try {
+      assertSupportedMime(mimeType, "url");
+    } catch (error) {
+      await response.body?.cancel().catch(() => undefined);
+      throw error;
+    }
+
+    const maxBytes = maxBytesForMime(mimeType);
+    const maxLabel = mimeType.startsWith("video/") ? "500MB" : "50MB";
+    const contentLength = Number(response.headers.get("content-length") ?? 0);
+    if (contentLength > maxBytes) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new Error(`Remote file too large (Content-Length ${contentLength}). Max ${maxLabel}.`);
+    }
+
+    let buffer: Buffer;
+    try {
+      buffer = await readBodyCapped(
+        response,
+        maxBytes,
+        () => new Error(`Remote file too large (over ${maxLabel}).`),
+        touch,
+      );
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") throw timedOut();
+      throw error;
+    }
+    if (buffer.byteLength === 0) {
+      throw new Error(`Download returned an empty file for ${url}`);
+    }
+
+    const safeName =
+      filename.includes(".") && guessMimeType(filename)
+        ? filename
+        : mimeType.startsWith("video/")
+          ? "video.mp4"
+          : "image.png";
+
+    return {
+      buffer,
+      filename: basename(safeName),
+      mimeType,
+      size: buffer.byteLength,
+      source: "url",
+    };
   } finally {
     clearTimeout(timer);
   }
-
-  if (!response.ok) {
-    throw new Error(`Download failed with HTTP ${response.status} for ${url}`);
-  }
-
-  const filename = options?.filename?.trim() || filenameFromUrl(url);
-  const headerType = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
-  const mimeType =
-    options?.mimeType?.trim() ||
-    guessMimeType(filename) ||
-    (headerType && ALLOWED_MIME.has(headerType) ? headerType : null);
-
-  if (!mimeType) {
-    throw new Error(
-      `Could not determine media type for URL. Pass filename (e.g. photo.png) or mime_type.`,
-    );
-  }
-  assertSupportedMime(mimeType, "url");
-
-  const contentLength = Number(response.headers.get("content-length") ?? 0);
-  if (contentLength > maxBytesForMime(mimeType)) {
-    throw new Error(
-      `Remote file too large (Content-Length ${contentLength}). Max ${
-        mimeType.startsWith("video/") ? "500MB" : "50MB"
-      }.`,
-    );
-  }
-
-  const arrayBuffer = await response.arrayBuffer();
-  const buffer = Buffer.from(arrayBuffer);
-  assertSize(buffer, mimeType);
-
-  const safeName =
-    filename.includes(".") && guessMimeType(filename)
-      ? filename
-      : mimeType.startsWith("video/")
-        ? "video.mp4"
-        : "image.png";
-
-  return {
-    buffer,
-    filename: basename(safeName),
-    mimeType,
-    size: buffer.byteLength,
-    source: "url",
-  };
 }
 
 export function readMediaFromBase64(input: {
@@ -200,7 +334,7 @@ export function readMediaFromBase64(input: {
   let mimeFromDataUrl: string | undefined;
   const dataUrl = /^data:([^;,]+)?(;base64)?,(.*)$/is.exec(raw);
   if (dataUrl) {
-    mimeFromDataUrl = dataUrl[1]?.trim().toLowerCase() || undefined;
+    mimeFromDataUrl = normalizeMimeType(dataUrl[1]);
     raw = dataUrl[3] ?? "";
   }
 
@@ -217,7 +351,7 @@ export function readMediaFromBase64(input: {
 
   const filename = input.filename?.trim() || "upload.bin";
   const mimeType =
-    input.mimeType?.trim() ||
+    normalizeMimeType(input.mimeType) ||
     mimeFromDataUrl ||
     guessMimeType(filename) ||
     null;

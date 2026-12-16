@@ -1,4 +1,5 @@
 import type { MediaUploadResult } from "../types/index.js";
+import { config } from "../config.js";
 import { apiClient } from "./client.js";
 
 interface PresignResponse {
@@ -35,6 +36,19 @@ export async function confirmUpload(input: {
   });
 }
 
+/**
+ * Slowest upload speed the storage PUT is allowed before it is aborted
+ * (256 KiB/s, about 2 Mbit/s). The PUT used the 30s API timeout whatever the
+ * size, so any video over roughly 30s of upload time failed with "Media
+ * upload timed out" on an ordinary connection.
+ */
+const MIN_UPLOAD_BYTES_PER_SEC = 256 * 1024;
+
+/** Timeout for the presigned PUT of `bytes`: the API timeout, or longer for big files. */
+export function uploadTimeoutMs(bytes: number): number {
+  return Math.max(config.requestTimeoutMs, Math.ceil(bytes / MIN_UPLOAD_BYTES_PER_SEC) * 1000);
+}
+
 export async function uploadMediaBuffer(input: {
   buffer: Buffer;
   filename: string;
@@ -46,7 +60,12 @@ export async function uploadMediaBuffer(input: {
     fileSize: input.buffer.byteLength,
   });
 
-  await apiClient.putRaw(presign.upload_url, input.buffer, input.mimeType);
+  await apiClient.putRaw(
+    presign.upload_url,
+    input.buffer,
+    input.mimeType,
+    uploadTimeoutMs(input.buffer.byteLength),
+  );
 
   return confirmUpload({
     key: presign.key,
