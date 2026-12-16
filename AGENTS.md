@@ -82,6 +82,7 @@ Deprecated CallTool alias: `delete_post`.
 | `account` / `connected_account_id` | no | Filter by account |
 | `search` | no | Caption search |
 | `limit` | no | 1–100, default 20 |
+| `page` | no | From 1; the reply names the next page when there is one |
 
 ---
 

@@ -226,6 +226,11 @@ const RAW_TOOL_DEFINITIONS: Tool[] = [
         },
         search: { type: "string", description: "Search in post content" },
         limit: { type: "integer", minimum: 1, maximum: 100, default: 20 },
+        page: {
+          type: "integer",
+          minimum: 1,
+          description: "Page number, from 1. The reply says how many pages there are.",
+        },
       },
       additionalProperties: false,
     },

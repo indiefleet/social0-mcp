@@ -58,6 +58,7 @@ export const listPostsInputSchema = z.object({
   connected_account_id: z.string().uuid().optional().describe("Filter by connected account UUID"),
   search: z.string().optional().describe("Search in post content"),
   limit: z.number().int().min(1).max(100).optional().default(20),
+  page: z.number().int().min(1).optional().describe("Page number, from 1. The reply says how many pages there are."),
 });
 
 export const getPostInputSchema = z.object({
