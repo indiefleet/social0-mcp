@@ -46,8 +46,39 @@ export class Social0ApiError extends Error {
       const needed = details?.required_permission ? ` (needs ${details.required_permission})` : "";
       return `${this.message}${needed} This workspace role cannot do this action; tell the user, or check list_workspaces for the permissions they have there.`;
     }
-    return this.message;
+    if (this.code === "idempotency_conflict") {
+      return `${this.message} The first attempt of this exact call is still running. Wait a few seconds, then call again with the same arguments to get its result. Do not change the arguments to get past this: a changed call is a new post.`;
+    }
+    if (this.code === "idempotency_key_reused") {
+      return `${this.message} Reuse an idempotency_key only to retry the identical call. For a different post, pass a new idempotency_key or leave it out.`;
+    }
+    const details = formatErrorDetails(this.body);
+    return details ? `${this.message}\nDetails: ${details}` : this.message;
   }
+}
+
+/** Longest `Details:` text handed to the model; the rest is cut. */
+const MAX_DETAILS_CHARS = 1500;
+
+/**
+ * The typed error's `details` (e.g. the field-level `issues` behind a 400
+ * "Invalid request body."), as compact JSON. Without it the model only sees
+ * the generic message and cannot tell which argument to fix.
+ */
+export function formatErrorDetails(body: ApiErrorBody | undefined): string | undefined {
+  if (!body || typeof body.error !== "object" || body.error === null) return undefined;
+  const { details, issues } = body.error;
+  const payload =
+    details && Object.keys(details).length > 0 ? details : issues !== undefined ? { issues } : undefined;
+  if (payload === undefined) return undefined;
+  let text: string;
+  try {
+    text = JSON.stringify(payload);
+  } catch {
+    return undefined;
+  }
+  if (!text || text === "{}") return undefined;
+  return text.length > MAX_DETAILS_CHARS ? `${text.slice(0, MAX_DETAILS_CHARS)}…` : text;
 }
 
 /** Whole seconds to wait per a Retry-After header, or undefined when absent. */
