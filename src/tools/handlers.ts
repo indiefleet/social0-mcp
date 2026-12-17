@@ -152,6 +152,25 @@ async function updateExistingPostTargets(input: {
   return null;
 }
 
+/**
+ * The model-facing note for a publish the API accepted. When only part of the
+ * fan-out could be queued the API sets `warning` and marks the other accounts
+ * failed on the post. That is not a plain success: the model has to tell the
+ * user, and must follow the job rather than publish again, which would post a
+ * second time to the accounts that were queued.
+ */
+function publishStartedMessage(started: string, result: { tracking_id: string; warning?: string }): {
+  message: string;
+  warning?: string;
+} {
+  const follow = `Use get_publish_status with tracking_id=${result.tracking_id} to monitor.`;
+  if (!result.warning) return { message: `${started} ${follow}` };
+  return {
+    warning: result.warning,
+    message: `Only part of this post was queued: ${result.warning} The accounts that were not queued are marked failed on the post. Tell the user which ones. Do not publish again to retry them: that would post a second time to the accounts that were queued. ${follow}`,
+  };
+}
+
 export async function handleListAccounts(): Promise<CallToolResult> {
   try {
     const accounts = await accountsApi.listAccounts();
@@ -242,6 +261,7 @@ export async function handleDeletePost(input: DeletePostInput): Promise<CallTool
 export async function handleListPosts(input: ListPostsInput): Promise<CallToolResult> {
   try {
     const listParams: Parameters<typeof postsApi.listPosts>[0] = { limit: input.limit };
+    if (input.page !== undefined) listParams.page = input.page;
     if (input.status !== undefined) listParams.status = input.status;
     if (input.platform !== undefined) listParams.platform = input.platform;
     if (input.search !== undefined) listParams.search = input.search;
@@ -262,8 +282,13 @@ export async function handleListPosts(input: ListPostsInput): Promise<CallToolRe
 
     const response = await postsApi.listPosts(listParams);
 
+    const { page, total, total_pages: totalPages } = response.pagination;
     if (response.data.length === 0) {
-      return textResult("No posts found matching your filters.");
+      return textResult(
+        total > 0
+          ? `No posts on page ${page}; there are ${total} matching posts on ${totalPages} page(s).`
+          : "No posts found matching your filters.",
+      );
     }
 
     const lines = response.data.map((p) =>
@@ -275,8 +300,10 @@ export async function handleListPosts(input: ListPostsInput): Promise<CallToolRe
       }),
     );
 
+    const more =
+      page < totalPages ? `\n\nMore posts: call list_posts again with page=${page + 1}.` : "";
     return textResult(
-      `Posts (${response.data.length} of ${response.pagination.total}):\n\n${lines.join("\n")}`,
+      `Posts (${response.data.length} of ${total}, page ${page} of ${totalPages}):\n\n${lines.join("\n")}${more}`,
     );
   } catch (error) {
     return handleApiError("list posts", error);
@@ -303,14 +330,18 @@ export async function handlePublishPost(input: PublishPostInput): Promise<CallTo
     });
     if (updateError) return updateError;
 
-    const result = await postsApi.publishPost(input.post_id, input.idempotency_key);
+    const result = await postsApi.publishPost(input.post_id, input.idempotency_key, {
+      ...(input.platforms !== undefined ? { platforms: input.platforms } : {}),
+      ...(input.media !== undefined ? { media: input.media } : {}),
+      ...(input.platform_options !== undefined ? { platform_options: input.platform_options } : {}),
+    });
 
     return jsonResult({
       success: true,
       tracking_id: result.tracking_id,
       status: result.status,
       stream_url: result.stream_url,
-      message: `Publishing started. Use get_publish_status with tracking_id=${result.tracking_id} to monitor.`,
+      ...publishStartedMessage("Publishing started.", result),
     });
   } catch (error) {
     return handleApiError("publish post", error);
@@ -397,7 +428,7 @@ export async function handlePublishNow(input: PublishNowInput): Promise<CallTool
       tracking_id: result.tracking_id,
       status: result.status,
       stream_url: result.stream_url,
-      message: "Post created and publishing started.",
+      ...publishStartedMessage("Post created and publishing started.", result),
     });
   } catch (error) {
     return handleApiError("publish now", error);
@@ -559,9 +590,12 @@ export const handlePostAgain = (input: PostActionInput) =>
   jsonCall(
     "post again",
     () => postsApi.postAgain(input.post_id, input.idempotency_key),
-    (d: { tracking_id: string | null }) =>
+    (d: { tracking_id: string | null; warning?: string }) =>
       d.tracking_id
-        ? `Published as a new post. Use get_publish_status with tracking_id=${d.tracking_id} to monitor.`
+        ? publishStartedMessage("Published as a new post.", {
+            tracking_id: d.tracking_id,
+            ...(d.warning ? { warning: d.warning } : {}),
+          }).message
         : "New post created.",
   );
 

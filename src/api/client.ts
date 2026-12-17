@@ -39,15 +39,46 @@ export class Social0ApiError extends Error {
         this.retryAfterSec != null
           ? `Retry after ${this.retryAfterSec} seconds.`
           : "Wait about a minute before retrying.";
-      return `Rate limited by Social0 (${this.message}). ${wait} Live analytics and inbox reads share a per-minute budget; do not retry in a loop.`;
+      return `Rate limited by Social0 (${this.message}). ${wait} Publishing has an hourly budget shared with the dashboard, and live analytics and inbox reads a per-minute one; do not retry in a loop.`;
     }
     if (this.status === 403 && getRequestWorkspaceId()) {
       const details = typeof this.body?.error === "object" ? this.body.error.details : undefined;
       const needed = details?.required_permission ? ` (needs ${details.required_permission})` : "";
       return `${this.message}${needed} This workspace role cannot do this action; tell the user, or check list_workspaces for the permissions they have there.`;
     }
-    return this.message;
+    if (this.code === "idempotency_conflict") {
+      return `${this.message} The first attempt of this exact call is still running. Wait a few seconds, then call again with the same arguments to get its result. Do not change the arguments to get past this: a changed call is a new post.`;
+    }
+    if (this.code === "idempotency_key_reused") {
+      return `${this.message} Reuse an idempotency_key only to retry the identical call. For a different post, pass a new idempotency_key or leave it out.`;
+    }
+    const details = formatErrorDetails(this.body);
+    return details ? `${this.message}\nDetails: ${details}` : this.message;
   }
+}
+
+/** Longest `Details:` text handed to the model; the rest is cut. */
+const MAX_DETAILS_CHARS = 1500;
+
+/**
+ * The typed error's `details` (e.g. the field-level `issues` behind a 400
+ * "Invalid request body."), as compact JSON. Without it the model only sees
+ * the generic message and cannot tell which argument to fix.
+ */
+export function formatErrorDetails(body: ApiErrorBody | undefined): string | undefined {
+  if (!body || typeof body.error !== "object" || body.error === null) return undefined;
+  const { details, issues } = body.error;
+  const payload =
+    details && Object.keys(details).length > 0 ? details : issues !== undefined ? { issues } : undefined;
+  if (payload === undefined) return undefined;
+  let text: string;
+  try {
+    text = JSON.stringify(payload);
+  } catch {
+    return undefined;
+  }
+  if (!text || text === "{}") return undefined;
+  return text.length > MAX_DETAILS_CHARS ? `${text.slice(0, MAX_DETAILS_CHARS)}…` : text;
 }
 
 /** Whole seconds to wait per a Retry-After header, or undefined when absent. */
@@ -55,6 +86,29 @@ export function retryAfterSeconds(header: string | null): number | undefined {
   const ms = parseRetryAfterMs(header);
   if (ms == null || !Number.isFinite(ms)) return undefined;
   return Math.max(1, Math.ceil(ms / 1000));
+}
+
+/**
+ * Longest Retry-After the client waits out by itself. The publish budget is
+ * hourly, so its Retry-After can be most of an hour: sleeping on that held
+ * the tool call open past every host's timeout, then sent the request anyway
+ * long after the model had given up (and possibly retried under a new
+ * derived idempotency key, which posts twice). Longer waits go back to the
+ * model as "retry after N seconds".
+ */
+export const MAX_AUTO_RETRY_WAIT_MS = 10_000;
+
+/**
+ * How long to wait before retrying a 429 in-process, or null to stop and
+ * report it. No header: exponential backoff (1s, 2s, 4s, capped at 8s).
+ */
+export function rateLimitBackoffMs(retryAfterHeader: string | null, attempt: number): number | null {
+  const retryAfter = parseRetryAfterMs(retryAfterHeader);
+  if (retryAfter == null || !Number.isFinite(retryAfter)) {
+    return Math.min(1000 * 2 ** attempt, 8000);
+  }
+  if (retryAfter > MAX_AUTO_RETRY_WAIT_MS) return null;
+  return Math.max(0, retryAfter);
 }
 
 type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -106,6 +160,18 @@ function errorMessage(body: ApiErrorBody | undefined, status: number): string {
   if (typeof body.error === "string") return body.error;
   if (body.message) return body.message;
   return `HTTP ${status}`;
+}
+
+/**
+ * `Code: Message` from an S3/R2 XML error body (e.g. SignatureDoesNotMatch,
+ * EntityTooLarge), so a failed storage PUT says why rather than only the
+ * status. Nothing else from the body is passed on.
+ */
+export function storageErrorReason(body: string): string | undefined {
+  const code = /<Code>([^<]{1,100})<\/Code>/.exec(body)?.[1]?.trim();
+  const message = /<Message>([^<]{1,300})<\/Message>/.exec(body)?.[1]?.trim();
+  if (code && message) return `${code}: ${message}`;
+  return code || message || undefined;
 }
 
 export class Social0ApiClient {
@@ -160,7 +226,11 @@ export class Social0ApiClient {
       logVerbose(`PUT ${url}`, { status: response.status, latencyMs: Date.now() - started });
 
       if (!response.ok) {
-        throw new Social0ApiError(`Media upload failed with HTTP ${response.status}`, response.status);
+        const reason = storageErrorReason(await response.text().catch(() => ""));
+        throw new Social0ApiError(
+          `Media upload failed with HTTP ${response.status}${reason ? ` (${reason})` : ""}`,
+          response.status,
+        );
       }
     } catch (error) {
       if (error instanceof Social0ApiError) throw error;
@@ -225,11 +295,12 @@ export class Social0ApiClient {
         });
 
         if (response.status === 429 && attempt < config.maxRetries) {
-          const retryAfter = parseRetryAfterMs(response.headers.get("retry-after"));
-          const backoff = retryAfter ?? Math.min(1000 * 2 ** attempt, 8000);
-          attempt += 1;
-          await sleep(backoff);
-          continue;
+          const backoff = rateLimitBackoffMs(response.headers.get("retry-after"), attempt);
+          if (backoff !== null) {
+            attempt += 1;
+            await sleep(backoff);
+            continue;
+          }
         }
 
         if (!response.ok) {

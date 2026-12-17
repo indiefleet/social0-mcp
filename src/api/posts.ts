@@ -76,16 +76,37 @@ export async function getPost(postId: string): Promise<PostDetail> {
   return apiClient.get<PostDetail>(`/posts/${postId}`);
 }
 
+/**
+ * What a `publish_post` call changed on the post before publishing it
+ * (`handlePublishPost` PATCHes these first).
+ */
+export type PublishPostChanges = {
+  platforms?: string[];
+  media?: string[];
+  platform_options?: Record<string, unknown>;
+};
+
 export async function publishPost(
   postId: string,
   idempotencyKey?: string,
+  changes: PublishPostChanges = {},
 ): Promise<{
   tracking_id: string;
   status: string;
   stream_url: string;
+  /** Set when only some accounts could be queued; the rest are marked failed. */
+  warning?: string;
 }> {
+  // The publish request body is empty, so the API's body check cannot tell two
+  // calls apart. Without the changes in the derived key, a retry that fixed
+  // the post (other media, other accounts) inside the window got the first
+  // call's stored answer back, a 400 included, and published nothing.
   return apiClient.post(`/posts/${postId}/publish`, undefined, {
-    idempotencyKey: idempotencyKeyFor("publish_post", { post_id: postId }, idempotencyKey),
+    idempotencyKey: idempotencyKeyFor(
+      "publish_post",
+      { post_id: postId, ...changes },
+      idempotencyKey,
+    ),
   });
 }
 
@@ -104,6 +125,8 @@ export async function publishNow(
   tracking_id: string;
   status: string;
   stream_url: string;
+  /** Set when only some accounts could be queued; the rest are marked failed. */
+  warning?: string;
 }> {
   return apiClient.post("/posts/publish", payload, {
     idempotencyKey: idempotencyKeyFor("publish_now", payload, idempotencyKey),
