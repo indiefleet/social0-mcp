@@ -114,11 +114,11 @@ Returns `tracking_id`. **Always poll** `get_publish_status` for multi-platform o
 | Param | Required | Notes |
 |-------|----------|--------|
 | `post_id` | yes | |
-| `scheduled_at` | yes | ISO-8601 with `Z` or an offset (`2026-07-15T09:00:00Z`, `2026-07-15T09:00:00-04:00`), or without one plus `timezone` |
-| `timezone` | no | Only for a `scheduled_at` without an offset: IANA name (`America/New_York`) or `default` (the user's Social0 timezone). DST is handled |
+| `scheduled_at` | yes | ISO-8601 with `Z` or an offset (`2026-07-15T09:00:00Z`, `2026-07-15T09:00:00-04:00`), a local time plus `timezone`, or `2026-07-15T09:00:00+default` (the user's Social0 timezone) |
+| `timezone` | no | For a `scheduled_at` without an offset: IANA name (`America/New_York`) or `default` (the user's Social0 timezone). DST is handled |
 | `platforms` / `media` / `platform_options` | no | |
 
-A `scheduled_at` without `Z`/offset and without `timezone` is refused as ambiguous, and so is one with an offset plus `timezone` (the offset would win). For "9am New York time", send `2026-07-15T09:00:00` with `timezone: "America/New_York"` rather than working out the offset yourself.
+For "9am New York time", send `2026-07-15T09:00:00` with `timezone: "America/New_York"` rather than working out the offset yourself. The reply carries a `warning` when a local time had no `timezone` (read in the user's Social0 timezone), or when `timezone` was ignored because `scheduled_at` had `Z`, an offset or `+default`.
 
 ---
 

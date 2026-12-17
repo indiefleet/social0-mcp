@@ -40,13 +40,13 @@ const platformOptionsProperty = {
 const scheduledAtProperty = {
   type: "string",
   description:
-    "When to publish, ISO 8601. With an offset it is an exact instant: 2026-07-12T09:00:00Z (UTC) or 2026-07-12T09:00:00-05:00. Without an offset (2026-07-12T09:00:00) timezone is required.",
+    "When to publish, ISO 8601. With Z or an offset it is an exact instant: 2026-07-12T09:00:00Z (UTC) or 2026-07-12T09:00:00-05:00. A local time (2026-07-12T09:00:00) is read in timezone, or in the user's Social0 timezone if none is given (the reply warns). 2026-07-12T09:00:00+default also means the Social0 timezone.",
 } as const;
 
 const scheduleTimezoneProperty = {
   type: "string",
   description:
-    'Only with a scheduled_at that has no offset: the IANA timezone it is in (e.g. America/New_York), or "default" for the user\'s Social0 timezone. Daylight saving is handled. Leave out when scheduled_at has Z or an offset.',
+    'Only with a scheduled_at that has no offset: the IANA timezone it is in (e.g. America/New_York), or "default" for the user\'s Social0 timezone. Daylight saving is handled. Ignored when scheduled_at has Z, an offset or +default.',
 } as const;
 
 type ToolAnnotations = NonNullable<Tool["annotations"]>;

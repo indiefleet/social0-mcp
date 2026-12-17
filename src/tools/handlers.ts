@@ -1,4 +1,5 @@
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { scheduleTime } from "../lib/schedule-time.js";
 import { Social0ApiError } from "../api/client.js";
 import { accountsApi, mediaApi, postsApi, publishApi, webhooksApi } from "../api/index.js";
 import { formatPlatformSuggestions, suggestPlatforms, inferPostFormForSuggestion } from "../api/platform-suggestions.js";
@@ -359,15 +360,17 @@ export async function handleSchedulePost(input: SchedulePostInput): Promise<Call
     });
     if (updateError) return updateError;
 
+    const { timezone, warning } = scheduleTime(input.scheduled_at, input.timezone);
     const result = await postsApi.schedulePost(input.post_id, {
       scheduledAt: input.scheduled_at,
-      ...(input.timezone !== undefined ? { timezone: input.timezone } : {}),
+      ...(timezone ? { timezone } : {}),
     });
 
     return jsonResult({
       success: true,
       ...result,
       message: `Post scheduled for ${result.scheduled_at} (UTC).`,
+      ...(warning ? { warning } : {}),
     });
   } catch (error) {
     return handleApiError("schedule post", error);
@@ -446,12 +449,13 @@ export async function handleScheduleContent(input: ScheduleContentInput): Promis
     );
     if (error) return error;
 
+    const { timezone, warning } = scheduleTime(input.scheduled_at, input.timezone);
     const result = await postsApi.scheduleContent(
       {
         content: input.content,
         platforms: accountIds,
         scheduledAt: input.scheduled_at,
-        ...(input.timezone !== undefined ? { timezone: input.timezone } : {}),
+        ...(timezone ? { timezone } : {}),
         ...(input.media ? { media: input.media } : {}),
         ...(input.platform_options ? { platform_options: input.platform_options } : {}),
       },
@@ -464,6 +468,7 @@ export async function handleScheduleContent(input: ScheduleContentInput): Promis
       scheduled_at: result.scheduled_at,
       status: result.status,
       message: `Content created and scheduled for ${result.scheduled_at} (UTC).`,
+      ...(warning ? { warning } : {}),
     });
   } catch (error) {
     return handleApiError("schedule content", error);

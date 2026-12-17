@@ -173,7 +173,7 @@ Use when the host exposes Social0 as MCP tools and shell/CLI is not available.
 | `get_post` | Full post + per-platform publication rows |
 | `upload_media` | Upload via `url`, base64 `data`, or local `file_path` → media ID |
 | `publish_post` | Publish an existing draft/scheduled post → `tracking_id` |
-| `schedule_post` | Schedule an existing draft (`scheduled_at` ISO-8601 UTC) |
+| `schedule_post` | Schedule an existing draft (`scheduled_at` ISO-8601, optional `timezone`) |
 | `publish_now` | Create + publish live in one step → `post_id` + `tracking_id` |
 | `schedule_content` | Create + schedule in one step |
 | `get_publish_status` | Poll by `tracking_id` until terminal |
@@ -215,7 +215,7 @@ After publish (CLI `social0 status` or MCP `get_publish_status`), **always poll*
 7. On `partial` → summarize which platforms failed and why
 8. Never invent account UUIDs or tracking IDs
 9. Never claim CLI/MCP can connect Instagram/Facebook/etc.: send users to the dashboard
-10. Schedules: confirm timezone; CLI accepts natural language (`tomorrow 9am`); MCP expects UTC ISO-8601
+10. Schedules: confirm timezone; CLI accepts natural language (`tomorrow 9am`); MCP takes ISO-8601 with `Z`/offset, or a local time plus `timezone`
 11. **Publishing confirmation**: unless the user clearly says “post now” / “publish immediately”, confirm before live publish. Drafts are safe; live posts are not.
 
 ## Platform names
@@ -262,5 +262,5 @@ Full schemas: [api.social0.app/docs](https://api.social0.app/docs)
 - Always poll status after multi-platform or video publishes
 - Use drafts when testing to avoid accidental live posts
 - Keep hashtags modest (about 4–5) unless the user asks otherwise
-- Convert local times to UTC before MCP `scheduled_at` (CLI natural language handles timezone via config)
+- For MCP, pass a local time with `timezone` (IANA name) or send `scheduled_at` with `Z`/offset (CLI natural language handles timezone via config)
 - CLI package is **`social0`**; MCP package is **`@social0/mcp`** (`npx -y @social0/mcp`; unscoped `social0-mcp` is a deprecated alias)

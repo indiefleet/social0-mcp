@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { scheduleTimeIssue } from "../lib/schedule-time.js";
 import { SUPPORTED_PLATFORMS, WEBHOOK_EVENTS } from "../types/index.js";
 
 export const platformSchema = z.enum(SUPPORTED_PLATFORMS);
@@ -84,22 +83,15 @@ const scheduledAtSchema = z
   .string()
   .min(1)
   .describe(
-    "When to publish, ISO 8601. With an offset it is an exact instant (2026-07-12T09:00:00Z, 2026-07-12T09:00:00-05:00). Without one, timezone is required.",
+    "When to publish, ISO 8601: with Z or an offset (2026-07-12T09:00:00Z, 2026-07-12T09:00:00-05:00), or a local time (2026-07-12T09:00:00) with timezone.",
   );
 
 const scheduleTimezoneSchema = z
   .string()
-  .min(1)
   .optional()
   .describe(
-    'Only with a scheduled_at that has no offset: the IANA timezone it is in (e.g. America/New_York), or "default" for the user\'s Social0 timezone. Handles daylight saving.',
+    'IANA timezone (e.g. America/New_York) of a scheduled_at without an offset, or "default" for the user\'s Social0 timezone.',
   );
-
-/** Refuses an ambiguous or contradictory scheduled_at / timezone pair. */
-function checkScheduleTime(value: { scheduled_at: string; timezone?: string | undefined }, ctx: z.RefinementCtx) {
-  const issue = scheduleTimeIssue(value.scheduled_at, value.timezone);
-  if (issue) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["scheduled_at"], message: issue });
-}
 
 export const schedulePostInputSchema = z
   .object({
@@ -112,8 +104,7 @@ export const schedulePostInputSchema = z
       .optional()
       .describe("Optional media IDs from upload_media to attach before scheduling"),
     platform_options: platformOptionsSchema.optional(),
-  })
-  .superRefine(checkScheduleTime);
+  });
 
 export const uploadMediaInputSchema = z
   .object({
@@ -187,8 +178,7 @@ export const scheduleContentInputSchema = z
     media: z.array(mediaIdSchema).optional(),
     platform_options: platformOptionsSchema.optional(),
     idempotency_key: idempotencyKeySchema,
-  })
-  .superRefine(checkScheduleTime);
+  });
 
 export const getPublishStatusInputSchema = z.object({
   tracking_id: z.string().uuid().describe("Tracking ID returned from publish operations"),

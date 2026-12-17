@@ -1,9 +1,4 @@
-/**
- * scheduled_at without an offset is read by /v1 in the user's dashboard
- * timezone, and a time with an offset makes /v1 ignore `timezone`. The tools
- * did not expose `timezone` and accepted any string, so "9am" sent without
- * a Z silently landed hours away from what the agent meant.
- */
+/** `timezone` on the schedule tools: what reaches /v1, and what the reply warns about. */
 
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
@@ -15,8 +10,7 @@ process.env.SOCIAL0_MAX_RETRIES = "0";
 
 const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
 const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
-const { scheduleContentInputSchema, schedulePostInputSchema } = await import("../schemas/tools.js");
-const { scheduleTimeIssue } = await import("../lib/schedule-time.js");
+const { scheduleTime } = await import("../lib/schedule-time.js");
 const { createMcpServer } = await import("./index.js");
 
 const POST = "9b2c1a7e-0000-4000-8000-000000000001";
@@ -57,49 +51,29 @@ function text(result: unknown): string {
   return ((result as { content: { text: string }[] }).content[0] ?? { text: "" }).text;
 }
 
-describe("scheduleTimeIssue", () => {
-  it("accepts an instant with Z or an offset", () => {
-    assert.equal(scheduleTimeIssue("2026-07-20T09:00:00Z", undefined), null);
-    assert.equal(scheduleTimeIssue("2026-07-20T09:00:00.000Z", undefined), null);
-    assert.equal(scheduleTimeIssue("2026-07-20T09:00:00-04:00", undefined), null);
+describe("scheduleTime", () => {
+  it("sends timezone only with a local time, without a warning", () => {
+    assert.deepEqual(scheduleTime("2026-07-20T09:00:00", "America/New_York"), { timezone: "America/New_York" });
+    assert.deepEqual(scheduleTime("2026-07-20T09:00", "default"), { timezone: "default" });
   });
 
-  it("accepts a local time with an IANA timezone or default", () => {
-    assert.equal(scheduleTimeIssue("2026-07-20T09:00:00", "America/New_York"), null);
-    assert.equal(scheduleTimeIssue("2026-07-20T09:00", "Asia/Kolkata"), null);
-    assert.equal(scheduleTimeIssue("2026-07-20T09:00:00.500", "default"), null);
+  it("says nothing about an explicit instant or +default", () => {
+    for (const at of ["2026-07-20T09:00:00Z", "2026-07-20T09:00:00.000-04:00", "2026-07-20T09:00:00+default"]) {
+      assert.deepEqual(scheduleTime(at, undefined), {}, at);
+      assert.deepEqual(scheduleTime(at, ""), {}, at);
+    }
   });
 
-  it("refuses a local time with no timezone", () => {
-    assert.match(String(scheduleTimeIssue("2026-07-20T09:00:00", undefined)), /no UTC offset/);
+  it("warns that a local time was read in the dashboard timezone", () => {
+    assert.match(String(scheduleTime("2026-07-20T09:00:00", undefined).warning), /dashboard timezone/);
   });
 
-  it("refuses an offset together with a timezone the API would ignore", () => {
-    assert.match(String(scheduleTimeIssue("2026-07-20T09:00:00Z", "America/New_York")), /would be ignored/);
-  });
-
-  it("refuses an unknown timezone and a non-ISO time", () => {
-    assert.match(String(scheduleTimeIssue("2026-07-20T09:00:00", "Mars/Olympus")), /Unknown timezone/);
-    assert.match(String(scheduleTimeIssue("tomorrow 9am", undefined)), /not an ISO 8601/);
-    assert.match(String(scheduleTimeIssue("2026-07-20", undefined)), /not an ISO 8601/);
-  });
-});
-
-describe("schedule input schemas", () => {
-  it("puts the problem on scheduled_at", () => {
-    const parsed = schedulePostInputSchema.safeParse({ post_id: POST, scheduled_at: "2026-07-20T09:00:00" });
-    assert.equal(parsed.success, false);
-    assert.deepEqual(parsed.error?.issues[0]?.path, ["scheduled_at"]);
-  });
-
-  it("keeps timezone on schedule_content", () => {
-    const parsed = scheduleContentInputSchema.parse({
-      content: "Launch",
-      platforms: [ACCOUNT],
-      scheduled_at: "2026-07-20T09:00:00",
-      timezone: "America/New_York",
-    });
-    assert.equal(parsed.timezone, "America/New_York");
+  it("warns and drops a timezone the API would ignore", () => {
+    for (const at of ["2026-07-20T09:00:00Z", "2026-07-20T09:00:00+05:30", "2026-07-20T09:00:00+default"]) {
+      const result = scheduleTime(at, "Mars/Olympus");
+      assert.equal(result.timezone, undefined, at);
+      assert.match(String(result.warning), /was ignored/, at);
+    }
   });
 });
 
@@ -143,15 +117,21 @@ describe("schedule tools over /v1", () => {
     assert.deepEqual(call?.body, { scheduledAt: "2026-07-20T09:00", timezone: "default" });
   });
 
-  it("does not call /v1 for an ambiguous time", async () => {
+  it("still schedules the inputs that worked before, and warns", async () => {
     const client = await connect();
-    const result = await client.callTool({
-      name: "schedule_content",
-      arguments: { content: "Launch", platforms: [ACCOUNT], scheduled_at: "2026-07-20T09:00:00" },
-    });
-    assert.equal(result.isError, true);
-    assert.match(text(result), /scheduled_at: .*no UTC offset/);
-    assert.equal(sent.length, 0);
+    for (const [args, body, warning] of [
+      [{ scheduled_at: "2026-07-20T09:00:00" }, { scheduledAt: "2026-07-20T09:00:00" }, /dashboard timezone/],
+      [{ scheduled_at: "2026-07-20T09:00:00Z", timezone: "Asia/Kolkata" }, { scheduledAt: "2026-07-20T09:00:00Z" }, /was ignored/],
+      [{ scheduled_at: "2026-07-20T09:00:00+default" }, { scheduledAt: "2026-07-20T09:00:00+default" }, undefined],
+    ] as const) {
+      sent = [];
+      const result = await client.callTool({ name: "schedule_post", arguments: { post_id: POST, ...args } });
+      assert.equal(result.isError, false, text(result));
+      assert.deepEqual(sent.find((c) => c.path === `/v1/posts/${POST}/schedule`)?.body, body);
+      const reply = JSON.parse(text(result)) as { warning?: string };
+      if (warning) assert.match(String(reply.warning), warning);
+      else assert.equal(reply.warning, undefined);
+    }
   });
 
   it("still sends a UTC instant unchanged and without timezone", async () => {
