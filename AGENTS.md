@@ -114,10 +114,11 @@ Returns `tracking_id`. **Always poll** `get_publish_status` for multi-platform o
 | Param | Required | Notes |
 |-------|----------|--------|
 | `post_id` | yes | |
-| `scheduled_at` | yes | ISO-8601, e.g. `2026-07-15T09:00:00.000Z` |
+| `scheduled_at` | yes | ISO-8601 with `Z` or an offset (`2026-07-15T09:00:00Z`, `2026-07-15T09:00:00-04:00`), a local time plus `timezone`, or `2026-07-15T09:00:00+default` (the user's Social0 timezone) |
+| `timezone` | no | For a `scheduled_at` without an offset: IANA name (`America/New_York`) or `default` (the user's Social0 timezone). DST is handled |
 | `platforms` / `media` / `platform_options` | no | |
 
-Convert local times to UTC unless the user specifies otherwise.
+For "9am New York time", send `2026-07-15T09:00:00` with `timezone: "America/New_York"` rather than working out the offset yourself. The reply carries a `warning` when a local time had no `timezone` (read in the user's Social0 timezone), or when `timezone` was ignored because `scheduled_at` had `Z`, an offset or `+default`.
 
 ---
 
@@ -159,6 +160,7 @@ Create + publish. Returns `post_id` + `tracking_id`.
 | `content` | yes |
 | `platforms` | yes |
 | `scheduled_at` | yes |
+| `timezone` | no |
 | `media` | no |
 | `platform_options` | no |
 
@@ -332,7 +334,7 @@ Aliases: `x`/`twitter` → `twitter_x`; `ig` → `instagram`; `fb` → `facebook
 5. Never invent account UUIDs or tracking IDs.  
 6. Never claim MCP can connect Instagram/Facebook/etc.: send users to the dashboard.  
 7. For media from remote AI hosts, use `upload_media` with `url` or `data` (base64), never a sandbox filesystem path. `file_path` only works for files on the MCP server machine.  
-8. Schedule times: confirm timezone; default to UTC ISO-8601.  
+8. Schedule times: confirm timezone. Send UTC (`…Z`), an explicit offset, or a local time plus `timezone` (IANA name, or `default` for the user's Social0 timezone).  
 9. `delete_draft` only removes unpublished Social0 drafts/schedules, it does not delete live posts on networks.  
 10. Quote analytics numbers with the `Sampled` / `Partial` caveats attached, never present a sampled total as a lifetime figure.  
 11. `reply_to_comment`, `reply_to_dm`, and `moderate_comment` are live public actions. Draft the text, get the user's OK, then send.  

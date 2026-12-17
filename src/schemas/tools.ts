@@ -79,18 +79,32 @@ export const publishPostInputSchema = z.object({
   idempotency_key: idempotencyKeySchema,
 });
 
-export const schedulePostInputSchema = z.object({
-  post_id: z.string().uuid().describe("Post ID to schedule"),
-  scheduled_at: z
-    .string()
-    .describe("ISO 8601 datetime for when to publish, e.g. 2026-07-12T09:00:00.000Z"),
-  platforms: z.array(z.string().min(1)).optional(),
-  media: z
-    .array(mediaIdSchema)
-    .optional()
-    .describe("Optional media IDs from upload_media to attach before scheduling"),
-  platform_options: platformOptionsSchema.optional(),
-});
+const scheduledAtSchema = z
+  .string()
+  .min(1)
+  .describe(
+    "When to publish, ISO 8601: with Z or an offset (2026-07-12T09:00:00Z, 2026-07-12T09:00:00-05:00), or a local time (2026-07-12T09:00:00) with timezone.",
+  );
+
+const scheduleTimezoneSchema = z
+  .string()
+  .optional()
+  .describe(
+    'IANA timezone (e.g. America/New_York) of a scheduled_at without an offset, or "default" for the user\'s Social0 timezone.',
+  );
+
+export const schedulePostInputSchema = z
+  .object({
+    post_id: z.string().uuid().describe("Post ID to schedule"),
+    scheduled_at: scheduledAtSchema,
+    timezone: scheduleTimezoneSchema,
+    platforms: z.array(z.string().min(1)).optional(),
+    media: z
+      .array(mediaIdSchema)
+      .optional()
+      .describe("Optional media IDs from upload_media to attach before scheduling"),
+    platform_options: platformOptionsSchema.optional(),
+  });
 
 export const uploadMediaInputSchema = z
   .object({
@@ -155,14 +169,16 @@ export const publishNowInputSchema = z.object({
   idempotency_key: idempotencyKeySchema,
 });
 
-export const scheduleContentInputSchema = z.object({
-  content: z.string().min(1).describe("Post caption"),
-  platforms: z.array(z.string().min(1)).min(1).describe("Target platforms or account IDs"),
-  scheduled_at: z.string().describe("ISO 8601 datetime to publish"),
-  media: z.array(mediaIdSchema).optional(),
-  platform_options: platformOptionsSchema.optional(),
-  idempotency_key: idempotencyKeySchema,
-});
+export const scheduleContentInputSchema = z
+  .object({
+    content: z.string().min(1).describe("Post caption"),
+    platforms: z.array(z.string().min(1)).min(1).describe("Target platforms or account IDs"),
+    scheduled_at: scheduledAtSchema,
+    timezone: scheduleTimezoneSchema,
+    media: z.array(mediaIdSchema).optional(),
+    platform_options: platformOptionsSchema.optional(),
+    idempotency_key: idempotencyKeySchema,
+  });
 
 export const getPublishStatusInputSchema = z.object({
   tracking_id: z.string().uuid().describe("Tracking ID returned from publish operations"),

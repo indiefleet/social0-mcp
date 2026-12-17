@@ -37,6 +37,18 @@ const platformOptionsProperty = {
   additionalProperties: true,
 } as const;
 
+const scheduledAtProperty = {
+  type: "string",
+  description:
+    "When to publish, ISO 8601. With Z or an offset it is an exact instant: 2026-07-12T09:00:00Z (UTC) or 2026-07-12T09:00:00-05:00. A local time (2026-07-12T09:00:00) is read in timezone, or in the user's Social0 timezone if none is given (the reply warns). 2026-07-12T09:00:00+default also means the Social0 timezone.",
+} as const;
+
+const scheduleTimezoneProperty = {
+  type: "string",
+  description:
+    'Only with a scheduled_at that has no offset: the IANA timezone it is in (e.g. America/New_York), or "default" for the user\'s Social0 timezone. Daylight saving is handled. Ignored when scheduled_at has Z, an offset or +default.',
+} as const;
+
 type ToolAnnotations = NonNullable<Tool["annotations"]>;
 
 /** Reads platform or Social0 state; never changes anything. */
@@ -285,10 +297,8 @@ const RAW_TOOL_DEFINITIONS: Tool[] = [
       type: "object",
       properties: {
         post_id: { type: "string", format: "uuid", description: "Draft ID to schedule" },
-        scheduled_at: {
-          type: "string",
-          description: "ISO 8601 datetime, e.g. 2026-07-12T09:00:00.000Z",
-        },
+        scheduled_at: scheduledAtProperty,
+        timezone: scheduleTimezoneProperty,
         platforms: {
           type: "array",
           items: { type: "string" },
@@ -379,7 +389,8 @@ const RAW_TOOL_DEFINITIONS: Tool[] = [
           items: { type: "string" },
           description: "Target platforms or account IDs",
         },
-        scheduled_at: { type: "string", description: "ISO 8601 datetime to publish" },
+        scheduled_at: scheduledAtProperty,
+        timezone: scheduleTimezoneProperty,
         media: {
           type: "array",
           items: { type: "string", format: "uuid" },
