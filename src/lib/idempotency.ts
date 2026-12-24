@@ -8,6 +8,24 @@ import { createHash } from "node:crypto";
  */
 export const IDEMPOTENCY_WINDOW_MS = 10 * 60 * 1000;
 
+/**
+ * When each request was first sent, by digest. The window counts from there:
+ * fixed 10 minute clock buckets gave a retry sent seconds later a new key, and
+ * so a second post, whenever the two calls fell on either side of a boundary.
+ * In memory only, so after a restart the clock bucket is the fallback.
+ */
+const firstSentAt = new Map<string, number>();
+
+function windowStart(request: string, now: number): number {
+  const first = firstSentAt.get(request);
+  if (first !== undefined && now >= first && now - first < IDEMPOTENCY_WINDOW_MS) return first;
+  for (const [key, at] of firstSentAt) {
+    if (now - at >= IDEMPOTENCY_WINDOW_MS) firstSentAt.delete(key);
+  }
+  firstSentAt.set(request, now);
+  return now;
+}
+
 /** JSON with object keys sorted at every depth; array order is kept. */
 function canonicalJson(value: unknown): string {
   if (value === undefined) return "null";
@@ -36,9 +54,9 @@ export function idempotencyKeyFor(
   now: number = Date.now(),
 ): string {
   if (explicitKey) return explicitKey;
-  const bucket = Math.floor(now / IDEMPOTENCY_WINDOW_MS);
-  const digest = createHash("sha256")
-    .update(`${tool}\n${bucket}\n${canonicalJson(body)}`)
-    .digest("hex");
+  const json = canonicalJson(body);
+  const request = createHash("sha256").update(`${tool}\n${json}`).digest("hex");
+  const bucket = Math.floor(windowStart(request, now) / IDEMPOTENCY_WINDOW_MS);
+  const digest = createHash("sha256").update(`${tool}\n${bucket}\n${json}`).digest("hex");
   return `mcp-${tool}-${digest.slice(0, 40)}`;
 }

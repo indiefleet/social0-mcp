@@ -144,6 +144,8 @@ async function parseJsonSafe(response: Response): Promise<ApiErrorBody | undefin
   try {
     return JSON.parse(text) as ApiErrorBody;
   } catch {
+    // A gateway's HTML error page says nothing useful; report the status.
+    if (/^\s*</.test(text)) return undefined;
     return { error: text };
   }
 }
@@ -223,7 +225,7 @@ export class Social0ApiClient {
         signal: controller.signal,
       });
 
-      logVerbose(`PUT ${url}`, { status: response.status, latencyMs: Date.now() - started });
+      logVerbose(`PUT ${url.split("?")[0]}`, { status: response.status, latencyMs: Date.now() - started });
 
       if (!response.ok) {
         const reason = storageErrorReason(await response.text().catch(() => ""));

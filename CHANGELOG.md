@@ -8,6 +8,13 @@ All notable changes to the Social0 MCP server are documented here.
 
 - `schedule_post` and `schedule_content` take an optional `timezone` (IANA name or `default`) for a `scheduled_at` without an offset. The reply labels the time `(UTC)` and carries a `warning` when a local time had no `timezone`, or when `timezone` was ignored
 
+### Fixed
+
+- A repeated create or publish call counts as a retry for 10 minutes from the first call. The window used to end on a fixed clock boundary, so a retry sent seconds later could post twice
+- `upload_media` refuses a `url` that returns a web page, and `data` that is not base64, instead of uploading it as media
+- A gateway's HTML error page is reported as its HTTP status
+- Verbose logs show only the path of an upload
+
 ## [0.6.2] - 2026-12-14
 
 ### Changed
