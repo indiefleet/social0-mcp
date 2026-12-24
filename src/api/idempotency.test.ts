@@ -113,6 +113,15 @@ describe("idempotency keys on create/publish tools", () => {
     );
   });
 
+  it("keeps the key for 10 minutes from the first call, not until a clock boundary", () => {
+    const first = 7 * IDEMPOTENCY_WINDOW_MS - 5_000;
+    const body = { ...payload, content: "Sent just before a boundary" };
+    const key = idempotencyKeyFor("publish_now", body, undefined, first);
+    assert.equal(idempotencyKeyFor("publish_now", body, undefined, first + 35_000), key);
+    assert.equal(idempotencyKeyFor("publish_now", body, undefined, first + IDEMPOTENCY_WINDOW_MS - 1), key);
+    assert.notEqual(idempotencyKeyFor("publish_now", body, undefined, first + IDEMPOTENCY_WINDOW_MS), key);
+  });
+
   it("ignores object key order but not array order", () => {
     const now = 0;
     assert.equal(

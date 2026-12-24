@@ -96,4 +96,13 @@ describe("idempotency refusals", () => {
     });
     assert.match(err.toToolMessage(), /new idempotency_key or leave it out/);
   });
+
+  it("reports the status, not the page, when a gateway answers with HTML", async () => {
+    globalThis.fetch = (async () =>
+      new Response("<!DOCTYPE html><html><body>Bad gateway</body></html>", { status: 502 })) as typeof fetch;
+    const result = await handlePublishNow({ content: "x", platforms: [ACCOUNT] });
+    assert.equal(result.isError, true);
+    assert.match(text(result), /HTTP 502/);
+    assert.doesNotMatch(text(result), /<html>/);
+  });
 });

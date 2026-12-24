@@ -264,6 +264,11 @@ export async function readMediaFromUrl(
     const filename =
       options?.filename?.trim() || filenameFromUrl(parsed) || filenameFromUrl(finalUrl) || "download.bin";
     const headerType = normalizeMimeType(response.headers.get("content-type"));
+    // Share links often end in photo.jpg but serve a page about the photo.
+    if (headerType === "text/html") {
+      await response.body?.cancel().catch(() => undefined);
+      throw new Error(`The URL returned a web page, not a media file. Use a direct link to the file: ${url}`);
+    }
     const mimeType =
       normalizeMimeType(options?.mimeType) ||
       guessMimeType(filename) ||
@@ -339,12 +344,11 @@ export function readMediaFromBase64(input: {
   }
 
   raw = raw.replace(/\s+/g, "");
-  let buffer: Buffer;
-  try {
-    buffer = Buffer.from(raw, "base64");
-  } catch {
-    throw new Error("Invalid base64 data.");
+  // Buffer.from never throws on bad base64: it skips what it cannot read.
+  if (!/^[A-Za-z0-9+/_-]*={0,2}$/.test(raw)) {
+    throw new Error("Invalid base64 data. Send the file's bytes as base64, or a data:<type>;base64,... URL.");
   }
+  const buffer = Buffer.from(raw, "base64");
   if (buffer.byteLength === 0) {
     throw new Error("Decoded base64 payload is empty.");
   }

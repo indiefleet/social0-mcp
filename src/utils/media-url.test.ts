@@ -131,6 +131,19 @@ describe("media helpers", () => {
     assert.equal(media.mimeType, "image/png");
   });
 
+  it("refuses a web page served under an image name", async () => {
+    replies.push(file("<!DOCTYPE html><html></html>", "text/html; charset=utf-8"));
+    await assert.rejects(readMediaFromUrl("https://share.example.com/photo.jpg?dl=0"), /web page/);
+  });
+
+  it("refuses data that is not base64 instead of uploading garbage", () => {
+    for (const data of ["/home/user/photo.png is here!", "data:image/png;name=a.png;base64,iVBORw0KGgo=", "<binary>"]) {
+      assert.throws(() => readMediaFromBase64({ data, filename: "photo.png" }), /Invalid base64/, data);
+    }
+    const urlSafe = PNG.toString("base64url");
+    assert.deepEqual(readMediaFromBase64({ data: urlSafe, filename: "a.png" }).buffer, PNG);
+  });
+
   it("gives large uploads more than the 30s API timeout", () => {
     assert.equal(uploadTimeoutMs(1024), 30_000);
     assert.ok(uploadTimeoutMs(500 * 1024 * 1024) >= 2000 * 1000);
