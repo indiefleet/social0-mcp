@@ -340,7 +340,7 @@ Aliases: `x`/`twitter` → `twitter_x`; `ig` → `instagram`; `fb` → `facebook
 3. After any publish, return `tracking_id` and poll until terminal (or tell the user how to check).  
 4. On `partial`, summarize which platforms failed and why.  
 5. Never invent account UUIDs or tracking IDs.  
-6. Never claim MCP can connect Instagram/Facebook/etc.: send users to the dashboard.  
+6. To connect an account, give the user the link from `connect_account` to open and approve; X, Bluesky and Mastodon connect in the dashboard.  
 7. For media from remote AI hosts, use `upload_media` with `url` or `data` (base64), never a sandbox filesystem path. `file_path` only works for files on the MCP server machine.  
 8. Schedule times: confirm timezone. Send UTC (`…Z`), an explicit offset, or a local time plus `timezone` (IANA name, or `default` for the user's Social0 timezone).  
 9. `delete_draft` only removes unpublished Social0 drafts/schedules, it does not delete live posts on networks.  
@@ -366,7 +366,7 @@ Common:
 
 ## Out of scope
 
-- Connecting or refreshing OAuth in-app  
+- Approving an account connection for the user: they open the link themselves  
 - Social listening beyond Social0's own posts: analytics and inbox cover posts
   published through Social0, plus DMs on the connected account  
 - Comments on networks without a usable comments API (TikTok, Pinterest) and DMs

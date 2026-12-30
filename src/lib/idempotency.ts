@@ -59,7 +59,7 @@ export function rememberPost(tool: string, body: unknown, postId: string | undef
 }
 
 /**
- * These posts are deleted. Sending the request that made one again is not a
+ * These posts are deleted or changed. Sending the request that made one again is not a
  * retry: with the old key the API answered with the deleted post, so the tool
  * reported a scheduled post that did not exist.
  */

@@ -478,3 +478,68 @@ describe("repeats", () => {
     assert.match((await callTool("duplicate_post", { post_id: source })).text, /nothing new was created/);
   });
 });
+
+describe("a post changed since it was made", () => {
+  const schedule = { content: "weekly", platforms: ["linkedin"], scheduled_at: "2027-03-01T09:00:00Z" };
+  let ids: Map<string, string>;
+  beforeEach(() => {
+    ids = new Map();
+    const make = (c: Call) => {
+      const key = c.headers["Idempotency-Key"]!;
+      if (!ids.has(key)) ids.set(key, `9b2c1a7e-0000-4000-8000-0000000001a${ids.size}`);
+      return { status: 201, body: { id: ids.get(key), post_id: ids.get(key), scheduled_at: "x", status: "scheduled" } };
+    };
+    routes["POST /posts/schedule"] = make;
+    routes["GET /posts/9b2c1a7e-0000-4000-8000-0000000001a0"] = { body: { id: "a0", content: "weekly\n" } };
+    routes["POST /posts/9b2c1a7e-0000-4000-8000-0000000001a0/schedule"] = { body: { post_id: "a0", scheduled_at: "y", status: "scheduled" } };
+  });
+
+  it("scheduling the same again after moving the first makes a second post", async () => {
+    await callTool("schedule_content", { ...schedule, content: "weekly A" });
+    await callTool("schedule_post", { post_id: "9b2c1a7e-0000-4000-8000-0000000001a0", scheduled_at: "2027-03-02T09:00:00Z" });
+    assert.match((await callTool("schedule_content", { ...schedule, content: "weekly A" })).text, /01a1/);
+  });
+
+  it("notices a text changed in the dashboard, and keeps the key when nothing changed", async () => {
+    await callTool("schedule_content", schedule);
+    await callTool("schedule_content", schedule);
+    assert.equal(ids.size, 1);
+    routes["GET /posts/9b2c1a7e-0000-4000-8000-0000000001a0"] = { body: { id: "a0", content: "rewritten" } };
+    await callTool("schedule_content", schedule);
+    assert.equal(ids.size, 2);
+  });
+});
+
+describe("publishing or scheduling with other accounts", () => {
+  const targets = (status: string) => ({
+    body: { id: POST, status, content: "hi", media_ids: [], platforms: [{ connected_account_id: ACCOUNT }, { connected_account_id: MASTODON }] },
+  });
+
+  it("does not cancel the other accounts of a scheduled post", async () => {
+    routes[`GET /posts/${POST}`] = targets("scheduled");
+    const r = await callTool("publish_post", { post_id: POST, platforms: ["mastodon"] });
+    assert.equal(r.isError, true);
+    assert.match(r.text, /also scheduled for linkedin @co/);
+    assert.ok(calls.every((c) => c.method === "GET"));
+  });
+
+  it("says the edit stayed when the schedule after it is refused", async () => {
+    routes[`GET /posts/${POST}`] = targets("scheduled");
+    routes[`PATCH /posts/${POST}`] = { body: { id: POST } };
+    routes[`POST /posts/${POST}/schedule`] = { status: 400, body: { error: { code: "validation_error", message: "Bad time." } } };
+    const r = await callTool("schedule_post", { post_id: POST, platforms: ["mastodon"], scheduled_at: "2027-02-30T09:00:00Z" });
+    assert.match(r.text, /Bad time\. Before this failed, the post's accounts were changed, and it no longer goes to linkedin @co\. That edit stays/);
+  });
+});
+
+describe("true on a self-hosted instance", () => {
+  it("a feature that is not there did not maybe run", async () => {
+    routes[`PUT /posts/${POST}/auto-repost`] = { status: 501, body: { error: { code: "not_available", message: "Hosted only." } } };
+    assert.doesNotMatch((await callTool("set_auto_repost", { post_id: POST })).text, /may have gone through/);
+  });
+
+  it("suggestions call an expired account inactive, not unconnected", async () => {
+    routes["GET /accounts"] = { body: { data: [{ id: ACCOUNT, platform: "threads", username: "co", is_active: false, token_status: "expired" }] } };
+    assert.match((await callTool("suggest_best_platforms", { content: "hi" })).text, /Threads account is not active: reconnect/);
+  });
+});

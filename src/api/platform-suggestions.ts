@@ -221,6 +221,8 @@ export function suggestPlatforms(input: {
   mediaIsVideo?: boolean;
   mediaType?: "none" | "image" | "video" | "collection";
   connectedPlatforms?: Platform[];
+  /** Connected, but with an expired login or over the plan's limit. */
+  inactivePlatforms?: Platform[];
 }): PlatformSuggestion[] {
   const form = inferPostFormForSuggestion(input);
   const supported = new Set(platformsForForm(form));
@@ -235,7 +237,9 @@ export function suggestPlatforms(input: {
       suggestions.push({
         platform,
         recommended: false,
-        reason: `${label} is not connected — connect at ${CONNECTIONS_URL}`,
+        reason: input.inactivePlatforms?.includes(platform)
+          ? `The ${label} account is not active: reconnect or enable it at ${CONNECTIONS_URL}`
+          : `${label} is not connected: connect at ${CONNECTIONS_URL}`,
       });
       continue;
     }

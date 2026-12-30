@@ -46,12 +46,10 @@ function jsonResult(data: unknown): CallToolResult {
   return textResult(JSON.stringify(data, null, 2));
 }
 
-function handleApiError(context: string, error: unknown): CallToolResult {
-  if (error instanceof Social0ApiError) {
-    return textResult(formatToolError(context, error.toToolMessage()), true);
-  }
-  const message = error instanceof Error ? error.message : String(error);
-  return textResult(formatToolError(context, message), true);
+function handleApiError(context: string, error: unknown, changed?: string): CallToolResult {
+  const message = error instanceof Social0ApiError ? error.toToolMessage() : error instanceof Error ? error.message : String(error);
+  const note = changed ? ` Before this failed, ${changed}. That edit stays.` : "";
+  return textResult(formatToolError(context, `${message}${note}`), true);
 }
 
 /**
@@ -96,19 +94,23 @@ async function resolveAccountsForPost(
   return { accountIds };
 }
 
+/** `error` ends the call; `changed` says what the edit before the publish or schedule did to the post. */
+type TargetsUpdate = { error?: CallToolResult; changed?: string };
+
 async function updateExistingPostTargets(input: {
-  context: string;
+  context: "publish post" | "schedule post";
   postId: string;
   platforms?: string[];
   media?: string[];
   platform_options?: Record<string, unknown>;
-}): Promise<CallToolResult | null> {
+}): Promise<TargetsUpdate> {
+  const refuse = (reason: string): TargetsUpdate => ({ error: textResult(formatToolError(input.context, reason), true) });
   if (
     input.platforms === undefined &&
     input.media === undefined &&
     input.platform_options === undefined
   ) {
-    return null;
+    return {};
   }
 
   const [post, accounts] = await Promise.all([
@@ -119,14 +121,10 @@ async function updateExistingPostTargets(input: {
   // Already sent, so this repeats a call that timed out: its edit went in the
   // first time. Go on to the publish request, whose Idempotency-Key gets the
   // first call's answer, instead of reporting a publish that worked as failed.
-  if (post.status === "publishing" || post.status === "published") return null;
+  if (post.status === "publishing" || post.status === "published") return {};
   if (post.status === "failed" || post.status === "partial") {
-    return textResult(
-      formatToolError(
-        input.context,
-        `This post was already published with status "${post.status}", so its accounts, media and options can no longer change. To send it again to the accounts that failed, call publish_post with only post_id (and a new idempotency_key). To publish a changed version, use duplicate_post and edit the copy.`,
-      ),
-      true,
+    return refuse(
+      `This post was already published with status "${post.status}", so its accounts, media and options can no longer change. To send it again to the accounts that failed, call publish_post with only post_id (and a new idempotency_key). To publish a changed version, use duplicate_post and edit the copy.`,
     );
   }
 
@@ -134,7 +132,7 @@ async function updateExistingPostTargets(input: {
   if (input.platforms !== undefined) {
     const resolved = resolveAccountIds(input.platforms, accounts);
     if (resolved.errors.length > 0) {
-      return textResult(formatToolError(input.context, resolved.errors.join("; ")), true);
+      return refuse(resolved.errors.join("; "));
     }
     accountIds = resolved.accountIds;
   } else {
@@ -144,17 +142,28 @@ async function updateExistingPostTargets(input: {
   }
 
   if (accountIds.length === 0) {
-    return textResult(formatToolError(input.context, "No valid target accounts"), true);
+    return refuse("No valid target accounts");
+  }
+
+  const names = new Map(accounts.map((a) => [a.id, `${a.platform}${a.username ? ` @${a.username}` : ""}`]));
+  const dropped = [...new Set(post.platforms.map((p) => p.connected_account_id))]
+    .filter((id) => id && !accountIds.includes(id))
+    .map((id) => names.get(id) ?? id);
+  // "Put it on X now" used to take the post off the other accounts it was scheduled for, without a word.
+  if (input.context === "publish post" && post.status === "scheduled" && dropped.length > 0) {
+    return refuse(
+      `This post is also scheduled for ${dropped.join(", ")}, and publishing it only to the accounts you named would cancel that. Nothing was changed. To publish everywhere now, leave out platforms. To publish to the named accounts now and keep the rest scheduled, first call update_draft with platforms set to the accounts that stay scheduled, then publish_now with the same content to the named ones.`,
+    );
   }
 
   const media = input.media ?? post.media_ids;
   const { form, mediaErrors } = await resolvePostFormFromMediaIds(media);
   if (mediaErrors.length > 0) {
-    return textResult(formatToolError(input.context, mediaErrors.join("; ")), true);
+    return refuse(mediaErrors.join("; "));
   }
   const formErrors = validatePlatformsForForm(form, accountIds, accounts, media);
   if (formErrors.length > 0) {
-    return textResult(formatToolError(input.context, formErrors.join("; ")), true);
+    return refuse(formErrors.join("; "));
   }
 
   const payload: Parameters<typeof postsApi.updatePost>[1] = {};
@@ -164,9 +173,11 @@ async function updateExistingPostTargets(input: {
 
   if (Object.keys(payload).length > 0) {
     await postsApi.updatePost(input.postId, payload);
+    const what = Object.keys(payload).map((key) => (key === "platforms" ? "accounts" : key.replace("_", " "))).join(", ");
+    return { changed: `the post's ${what} were changed${dropped.length > 0 ? `, and it no longer goes to ${dropped.join(", ")}` : ""}` };
   }
 
-  return null;
+  return {};
 }
 
 /**
@@ -359,15 +370,17 @@ export async function handleGetPost(input: GetPostInput): Promise<CallToolResult
 }
 
 export async function handlePublishPost(input: PublishPostInput): Promise<CallToolResult> {
+  let changed: string | undefined;
   try {
-    const updateError = await updateExistingPostTargets({
+    const update = await updateExistingPostTargets({
       context: "publish post",
       postId: input.post_id,
       ...(input.platforms !== undefined ? { platforms: input.platforms } : {}),
       ...(input.media !== undefined ? { media: input.media } : {}),
       ...(input.platform_options !== undefined ? { platform_options: input.platform_options } : {}),
     });
-    if (updateError) return updateError;
+    if (update.error) return update.error;
+    changed = update.changed;
 
     const result = await postsApi.publishPost(input.post_id, input.idempotency_key, {
       ...(input.platforms !== undefined ? { platforms: input.platforms } : {}),
@@ -380,22 +393,25 @@ export async function handlePublishPost(input: PublishPostInput): Promise<CallTo
       status: result.status,
       stream_url: result.stream_url,
       ...publishStartedMessage("Publishing started.", result),
+      ...(changed ? { changed } : {}),
     });
   } catch (error) {
-    return handleApiError("publish post", error);
+    return handleApiError("publish post", error, changed);
   }
 }
 
 export async function handleSchedulePost(input: SchedulePostInput): Promise<CallToolResult> {
+  let changed: string | undefined;
   try {
-    const updateError = await updateExistingPostTargets({
+    const update = await updateExistingPostTargets({
       context: "schedule post",
       postId: input.post_id,
       ...(input.platforms !== undefined ? { platforms: input.platforms } : {}),
       ...(input.media !== undefined ? { media: input.media } : {}),
       ...(input.platform_options !== undefined ? { platform_options: input.platform_options } : {}),
     });
-    if (updateError) return updateError;
+    if (update.error) return update.error;
+    changed = update.changed;
 
     const { timezone, warning } = scheduleTime(input.scheduled_at, input.timezone);
     const result = await postsApi.schedulePost(input.post_id, {
@@ -407,10 +423,11 @@ export async function handleSchedulePost(input: SchedulePostInput): Promise<Call
       success: true,
       ...result,
       message: `Post scheduled for ${result.scheduled_at} (UTC).`,
+      ...(changed ? { changed } : {}),
       ...(warning ? { warning } : {}),
     });
   } catch (error) {
-    return handleApiError("schedule post", error);
+    return handleApiError("schedule post", error, changed);
   }
 }
 
@@ -540,11 +557,13 @@ export async function handleSuggestBestPlatforms(
 ): Promise<CallToolResult> {
   try {
     let connectedPlatforms: Platform[] | undefined;
+    let inactivePlatforms: Platform[] | undefined;
     try {
       const accounts = await accountsApi.listAccounts();
       connectedPlatforms = accounts
         .filter((a) => a.is_active)
         .map((a) => a.platform as Platform);
+      inactivePlatforms = accounts.filter((a) => !a.is_active).map((a) => a.platform as Platform);
     } catch {
       // Fall back to offline heuristics if accounts cannot be fetched.
     }
@@ -566,6 +585,7 @@ export async function handleSuggestBestPlatforms(
       ...(input.media_is_video !== undefined ? { mediaIsVideo: input.media_is_video } : {}),
       ...(input.media_type ? { mediaType: input.media_type } : {}),
       ...(connectedPlatforms ? { connectedPlatforms } : {}),
+      ...(inactivePlatforms ? { inactivePlatforms } : {}),
     });
 
     const recommended = suggestions.filter((s) => s.recommended).map((s) => s.platform);

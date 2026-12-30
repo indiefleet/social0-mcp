@@ -276,7 +276,7 @@ const RAW_TOOL_DEFINITIONS: Tool[] = [
         platforms: {
           type: "array",
           items: { type: "string" },
-          description: "Optional subset of platforms/account IDs to publish to",
+          description: "Platforms or account IDs that replace the post's own accounts. Leave out to publish to all of them.",
         },
         media: {
           type: "array",
@@ -303,7 +303,7 @@ const RAW_TOOL_DEFINITIONS: Tool[] = [
         platforms: {
           type: "array",
           items: { type: "string" },
-          description: "Optional subset of platforms/account IDs",
+          description: "Platforms or account IDs that replace the post's own accounts. Leave out to keep them.",
         },
         media: {
           type: "array",

@@ -337,7 +337,7 @@ export class Social0ApiClient {
         if (!response.ok) {
           const body = await parseJsonSafe(response);
           // A failing server or gateway may have done it first. A 503 in JSON says nothing went out.
-          const unsure = response.status >= 500 && !(response.status === 503 && typeof body?.error === "object");
+          const unsure = response.status >= 500 && response.status !== 501 && !(response.status === 503 && typeof body?.error === "object");
           const message = errorMessage(body, response.status);
           throw new Social0ApiError(
             unsure ? `${message.replace(/\.$/, "")}.${unknownOutcomeNote(method, options.idempotencyKey)}` : message,

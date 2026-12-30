@@ -70,7 +70,7 @@ export const publishPostInputSchema = z.object({
   platforms: z
     .array(z.string().min(1))
     .optional()
-    .describe("Optional subset of platforms/account IDs to publish to"),
+    .describe("Platforms or account IDs that replace the post's own accounts. Leave out to publish to all of them."),
   media: z
     .array(mediaIdSchema)
     .optional()

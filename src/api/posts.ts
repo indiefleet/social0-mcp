@@ -46,17 +46,27 @@ function buildQuery(params: ListPostsParams): string {
   return qs ? `?${qs}` : "";
 }
 
+/** The API may tidy whitespace; that is not a change. */
+const withoutSpace = (text: string) => text.replace(/\s+/g, "");
+
 /**
- * Before a request is repeated: if the post it made was deleted since, in the
- * dashboard or another app, it is a new request. The API would answer it with
- * the deleted post, which then read as created or scheduled.
+ * Before a request is repeated: if the post it made was deleted or rewritten
+ * since, in the dashboard or another app, it is a new request. The API would
+ * answer it with the old one, which then read as created or scheduled. Changes
+ * made through this server release the key at once (`forgetPosts`).
  */
 async function releaseIfDeleted(tool: string, body: unknown, explicitKey: string | undefined): Promise<void> {
   const postId = explicitKey ? undefined : rememberedPost(tool, body);
   if (!postId) return;
-  await getPost(postId).catch((error: unknown) => {
-    if (error instanceof Social0ApiError && error.status === 404) forgetPosts([postId]);
-  });
+  const { content } = body as { content?: string };
+  await getPost(postId).then(
+    (post) => {
+      if (content !== undefined && post.content !== undefined && withoutSpace(post.content) !== withoutSpace(content)) forgetPosts([postId]);
+    },
+    (error: unknown) => {
+      if (error instanceof Social0ApiError && error.status === 404) forgetPosts([postId]);
+    },
+  );
 }
 
 /**
@@ -77,7 +87,9 @@ export async function createPost(
 }
 
 export async function updatePost(postId: string, payload: UpdatePostPayload): Promise<PostDetail> {
-  return apiClient.patch<PostDetail>(`/posts/${postId}`, payload);
+  const post = await apiClient.patch<PostDetail>(`/posts/${postId}`, payload);
+  forgetPosts([postId]);
+  return post;
 }
 
 export async function deletePost(postId: string): Promise<void> {
@@ -123,20 +135,24 @@ export async function publishPost(
   // calls apart. Without the changes in the derived key, a retry that fixed
   // the post (other media, other accounts) inside the window got the first
   // call's stored answer back, a 400 included, and published nothing.
-  return apiClient.post(`/posts/${postId}/publish`, undefined, {
+  const started = await apiClient.post<Awaited<ReturnType<typeof publishPost>>>(`/posts/${postId}/publish`, undefined, {
     idempotencyKey: idempotencyKeyFor(
       "publish_post",
       { post_id: postId, ...changes },
       idempotencyKey,
     ),
   });
+  forgetPosts([postId]);
+  return started;
 }
 
 export async function schedulePost(
   postId: string,
   payload: SchedulePostPayload,
 ): Promise<{ post_id: string; scheduled_at: string; status: "scheduled" }> {
-  return apiClient.post(`/posts/${postId}/schedule`, payload);
+  const scheduled = await apiClient.post<{ post_id: string; scheduled_at: string; status: "scheduled" }>(`/posts/${postId}/schedule`, payload);
+  forgetPosts([postId]);
+  return scheduled;
 }
 
 export async function publishNow(
