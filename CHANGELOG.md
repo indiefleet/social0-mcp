@@ -25,7 +25,7 @@ All notable changes to the Social0 MCP server are documented here.
 - `upload_media` reads the file type from its contents, so a WebP served as `photo.jpg` uploads, and a file that is no supported image or video is refused before uploading
 - Mastodon accounts can be named, filtered and suggested like the others
 - An API key with a line break inside is refused at start without being printed. An empty `SOCIAL0_API_URL` means the default, and `SOCIAL0_MAX_RETRIES=0` turns retries off
-- Replies show the warning when a message was sent without its attachment
+- Replies show the warning when only part of a message was sent
 
 ### Security
 
