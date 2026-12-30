@@ -11,6 +11,7 @@ const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
 const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
 const { createMcpServer } = await import("./index.js");
 const { TOOL_DEFINITIONS } = await import("./definitions.js");
+const { IDEMPOTENCY_WINDOW_MS, forgetPosts, idempotencyKeyFor, rememberPost } = await import("../lib/idempotency.js");
 
 const POST = "9b2c1a7e-0000-4000-8000-000000000001";
 const ACCOUNT = "11111111-1111-4111-8111-11111111111a";
@@ -306,6 +307,17 @@ describe("accounts", () => {
 });
 
 describe("the same post again after deleting it", () => {
+  it("has a full 10 minute window from the new send", () => {
+    const body = { content: "window after delete" };
+    const start = 5 * IDEMPOTENCY_WINDOW_MS;
+    idempotencyKeyFor("schedule_content", body, undefined, start);
+    rememberPost("schedule_content", body, POST);
+    forgetPosts([POST]);
+    const resent = start + IDEMPOTENCY_WINDOW_MS - 1000;
+    const key = idempotencyKeyFor("schedule_content", body, undefined, resent);
+    assert.equal(idempotencyKeyFor("schedule_content", body, undefined, resent + IDEMPOTENCY_WINDOW_MS - 1), key);
+  });
+
   it("schedule, delete, schedule again is a new post", async () => {
     let n = 0;
     routes["POST /posts/schedule"] = () => ({

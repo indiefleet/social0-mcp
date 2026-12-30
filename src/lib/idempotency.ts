@@ -20,14 +20,21 @@ type SentRequest = {
   postId?: string;
   /** Goes up when that post is deleted, so the same request is new again. */
   generation: number;
+  /** That post is deleted; the window starts over with the next send. */
+  released?: boolean;
 };
 const sentRequests = new Map<string, SentRequest>();
 
 function sentRequest(request: string, now: number): SentRequest {
   const seen = sentRequests.get(request);
+  if (seen?.released) {
+    delete seen.released;
+    seen.firstAt = now;
+    return seen;
+  }
   if (seen && now >= seen.firstAt && now - seen.firstAt < IDEMPOTENCY_WINDOW_MS) return seen;
   for (const [key, { firstAt }] of sentRequests) {
-    if (now - firstAt >= IDEMPOTENCY_WINDOW_MS) sentRequests.delete(key);
+    if (now - firstAt >= 2 * IDEMPOTENCY_WINDOW_MS) sentRequests.delete(key);
   }
   const fresh: SentRequest = { firstAt: now, generation: 0 };
   sentRequests.set(request, fresh);
@@ -39,9 +46,9 @@ function requestDigest(tool: string, json: string): string {
 }
 
 /** Note which post a request made, so deleting that post can release its key. */
-export function rememberPost(tool: string, body: unknown, postId: string): void {
+export function rememberPost(tool: string, body: unknown, postId: string | undefined): void {
   const sent = sentRequests.get(requestDigest(tool, canonicalJson(body)));
-  if (sent) sent.postId = postId.toLowerCase();
+  if (sent && postId) sent.postId = postId.toLowerCase();
 }
 
 /**
@@ -49,12 +56,12 @@ export function rememberPost(tool: string, body: unknown, postId: string): void 
  * retry: with the old key the API answered with the deleted post, so the tool
  * reported a scheduled post that did not exist.
  */
-export function forgetPosts(postIds: readonly string[], now: number = Date.now()): void {
+export function forgetPosts(postIds: readonly string[]): void {
   const deleted = new Set(postIds.map((id) => id.toLowerCase()));
   for (const sent of sentRequests.values()) {
     if (sent.postId === undefined || !deleted.has(sent.postId)) continue;
     delete sent.postId;
-    sent.firstAt = now;
+    sent.released = true;
     sent.generation += 1;
   }
 }

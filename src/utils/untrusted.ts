@@ -34,8 +34,9 @@ export function sanitizeUntrustedText(value: string): string {
  * itself, spaced however, is defanged so it cannot end the block early.
  */
 export function untrusted(value: string | null | undefined): string {
-  const clean = sanitizeUntrustedText(value ?? "").replace(/<\s*\/?\s*untrusted-social-text[^<>]*>/gi, (m) =>
-    m.replace("<", "‹").replace(">", "›"),
+  const clean = sanitizeUntrustedText(value ?? "").replace(
+    /<(\s*\/?\s*untrusted-social-text[^<>]*)(>?)/gi,
+    (_, tag: string, end: string) => `‹${tag}${end && "›"}`,
   );
   return `${UNTRUSTED_OPEN}${clean}${UNTRUSTED_CLOSE}`;
 }
