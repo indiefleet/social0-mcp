@@ -765,7 +765,7 @@ const RAW_TOOL_DEFINITIONS: Tool[] = [
   {
     name: "set_auto_repost",
     description:
-      "Turn on or change automatic reposting of a published post: repost every interval_hours, up to max_reposts times, optionally with a message. Returns { post_id, schedule_id }.",
+      "X only (Creator/Agency plans): turn on or change automatic reposting of a published post: repost every interval_hours (default 4), up to max_reposts times (default 1), optionally with a message. Editable for 24 hours after publishing. Returns { post_id, schedule_id }.",
     inputSchema: {
       type: "object",
       properties: {
