@@ -31,6 +31,12 @@ const pkg = readJson<Pkg>("../package.json");
 const server = readJson<ServerJson>("../server.json");
 const npmPackage = server.packages.find((p) => p.registryType === "npm");
 
+/** The old name must not hold its users on an old release. */
+it("the social0-mcp alias installs the current @social0/mcp", () => {
+  const alias = JSON.parse(readFileSync(new URL("../alias/social0-mcp/package.json", import.meta.url), "utf8"));
+  assert.equal(alias.dependencies["@social0/mcp"], ">=0.6.2 <1");
+});
+
 describe("release metadata", () => {
   it("uses one version everywhere", () => {
     assert.equal(SERVER_VERSION, pkg.version, "src/version.ts vs package.json");
