@@ -195,7 +195,7 @@ Provide **exactly one** of:
 
 ### Publish status
 
-After publish (CLI `social0 status` or MCP `get_publish_status`), **always poll** with the returned `tracking_id` (every 2–5s for video / multi-platform).
+After publish (CLI `social0 status` or MCP `get_publish_status`), **always poll** with the returned `tracking_id` (after 5 seconds, then every 15 to 30: checks count against the hourly request limit).
 
 | `overall_status` | Meaning |
 |------------------|---------|

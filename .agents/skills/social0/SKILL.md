@@ -28,7 +28,7 @@ metadata:
 
 # Social0 Social Media Skill
 
-Help users draft, schedule, and publish social posts via [Social0](https://social0.app) across **10 platforms** — from chat or the terminal.
+Help users draft, schedule, and publish social posts via [Social0](https://social0.app) across **10 platforms**, from chat or the terminal.
 
 **Prefer the `social0` CLI** whenever the agent has a shell (`npx social0` or a global `social0` install). Use **MCP tools already connected by the user** only when the host has no reliable shell. Use the **REST API** only if both CLI and MCP are unavailable.
 
@@ -174,7 +174,7 @@ Provide **exactly one** of:
 
 ### Publish status
 
-After publish (CLI `social0 status` or MCP `get_publish_status`), **always poll** with the returned `tracking_id` (every 2–5s for video / multi-platform).
+After publish (CLI `social0 status` or MCP `get_publish_status`), **always poll** with the returned `tracking_id` (after 5 seconds, then every 15 to 30: checks count against the hourly request limit).
 
 | `overall_status` | Meaning |
 |------------------|---------|

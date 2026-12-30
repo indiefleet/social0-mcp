@@ -29,6 +29,14 @@ All notable changes to the Social0 MCP server are documented here.
 - Mastodon accounts can be named, filtered and suggested like the others
 - An API key with a line break inside is refused at start without being printed. An empty `SOCIAL0_API_URL` means the default, and `SOCIAL0_MAX_RETRIES=0` turns retries off
 - Replies show the warning when only part of a message was sent
+- `publish_post` with only some of a scheduled post's accounts is refused with the right steps: it cancelled the other accounts
+- Creating or scheduling the same post again after it was moved or rewritten makes a new one, and a repeated `schedule_content`, `duplicate_post` or `post_again` says when it returns the earlier result
+- After a 502 or 504 the error says the call may have gone through and names the `idempotency_key` for a safe second try
+- When `schedule_post` or `publish_post` fails after changing the post, the error says what was changed
+- An upload of more than about 7 MB as `data` no longer stops the server: files up to 20 MB work
+- `get_analytics` says which publications are missing from the totals, `until` with a bare date includes that day, and an unusable range is refused
+- `list_inbox_comments` shows the `comment_id` of each reply
+- A 403 in a workspace is blamed on the role only when the role was refused, and `delete_webhook` fails for a webhook that does not exist
 
 ### Security
 
