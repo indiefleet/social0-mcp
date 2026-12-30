@@ -152,7 +152,7 @@ async function updateExistingPostTargets(input: {
   // "Put it on X now" used to take the post off the other accounts it was scheduled for, without a word.
   if (input.context === "publish post" && post.status === "scheduled" && dropped.length > 0) {
     return refuse(
-      `This post is also scheduled for ${dropped.join(", ")}, and publishing it only to the accounts you named would cancel that. Nothing was changed. To publish everywhere now, leave out platforms. To publish to the named accounts now and keep the rest scheduled, first call update_draft with platforms set to the accounts that stay scheduled, then publish_now with the same content to the named ones.`,
+      `This post is also scheduled for ${dropped.join(", ")}, and publishing it only to the accounts you named would cancel that. Nothing was changed. To publish everywhere now, leave out platforms. To publish to the named accounts now and keep the rest scheduled: duplicate_post, then publish_post on the copy with platforms set to the named accounts, then update_draft on this post with platforms set to the accounts that stay scheduled.`,
     );
   }
 
@@ -491,6 +491,27 @@ export async function handlePublishNow(input: PublishNowInput): Promise<CallTool
   }
 }
 
+/**
+ * The API answers a repeated call with what it answered first, for 24 hours. If that post was
+ * deleted, moved or turned into a draft since, "scheduled" would not be true.
+ */
+async function replayedPostProblem(result: { post_id: string; scheduled_at: string }): Promise<string | undefined> {
+  let now: string | undefined;
+  try {
+    const post = await postsApi.getPost(result.post_id);
+    if (post.status === "draft") now = "is a draft now";
+    else if (post.status === "scheduled" && post.scheduled_at && Date.parse(post.scheduled_at) !== Date.parse(result.scheduled_at)) {
+      now = `is scheduled for ${post.scheduled_at} now`;
+    }
+  } catch (error) {
+    // Any other failed read says nothing about the post: it is scheduled.
+    if (error instanceof Social0ApiError && error.status === 404) now = "was deleted since";
+  }
+  return now
+    ? `This repeats an earlier call, and the post made then (${result.post_id}) ${now}. Nothing new was scheduled. To schedule this as a new post, pass a new idempotency_key.`
+    : undefined;
+}
+
 export async function handleScheduleContent(input: ScheduleContentInput): Promise<CallToolResult> {
   try {
     const accounts = await accountsForTargets(input.platforms);
@@ -514,6 +535,9 @@ export async function handleScheduleContent(input: ScheduleContentInput): Promis
       },
       input.idempotency_key,
     );
+
+    const problem = await replayedPostProblem(result);
+    if (problem) return textResult(formatToolError("schedule content", problem), true);
 
     return jsonResult({
       success: true,

@@ -543,3 +543,23 @@ describe("true on a self-hosted instance", () => {
     assert.match((await callTool("suggest_best_platforms", { content: "hi" })).text, /Threads account is not active: reconnect/);
   });
 });
+
+describe("schedule_content repeated with its own key", () => {
+  const args = { content: "keyed", platforms: ["linkedin"], scheduled_at: "2027-03-01T09:00:00Z", idempotency_key: "k1" };
+  const cases: [string, Reply, RegExp | null][] = [
+    ["still there", { body: { id: POST, status: "scheduled", scheduled_at: "2027-03-01T09:00:00.000Z" } }, null],
+    ["the read fails", { status: 500 }, null],
+    ["deleted", { status: 404, body: { error: { code: "not_found", message: "Post not found" } } }, /was deleted since/],
+    ["moved", { body: { id: POST, status: "scheduled", scheduled_at: "2027-06-01T09:00:00Z" } }, /scheduled for 2027-06-01/],
+    ["a draft", { body: { id: POST, status: "draft", scheduled_at: null } }, /is a draft now/],
+  ];
+  for (const [name, now, problem] of cases) {
+    it(name, async () => {
+      routes["POST /posts/schedule"] = { status: 201, body: { post_id: POST, scheduled_at: "2027-03-01T09:00:00Z", status: "scheduled" } };
+      routes[`GET /posts/${POST}`] = now;
+      const r = await callTool("schedule_content", args);
+      assert.equal(r.isError, problem !== null);
+      assert.match(r.text, problem ?? /Content created and scheduled/);
+    });
+  }
+});
