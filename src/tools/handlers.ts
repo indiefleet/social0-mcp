@@ -229,7 +229,17 @@ export async function handleCreatePost(input: CreatePostInput): Promise<CallTool
     );
 
     // The draft exists either way: a failed read is not a failed create.
-    const post = await postsApi.getPost(created.id).catch(() => ({ id: created.id }));
+    // Except when it is gone: the API answered a repeat of an earlier call with a draft deleted since.
+    const post = await postsApi.getPost(created.id).catch((error: unknown) => {
+      if (error instanceof Social0ApiError && error.status === 404) return null;
+      return { id: created.id };
+    });
+    if (!post) {
+      return textResult(
+        formatToolError("create draft", `This repeats an earlier call whose draft (${created.id}) was deleted since. Nothing was created. To make it again, pass a new idempotency_key.`),
+        true,
+      );
+    }
 
     return jsonResult({
       success: true,

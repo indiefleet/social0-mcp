@@ -45,6 +45,11 @@ function requestDigest(tool: string, json: string): string {
   return createHash("sha256").update(`${tool}\n${json}`).digest("hex");
 }
 
+/** The post this same request made earlier, if this process knows one. */
+export function rememberedPost(tool: string, body: unknown): string | undefined {
+  return sentRequests.get(requestDigest(tool, canonicalJson(body)))?.postId;
+}
+
 /** Note which post a request made, so deleting that post can release its key. */
 export function rememberPost(tool: string, body: unknown, postId: string | undefined): void {
   const sent = sentRequests.get(requestDigest(tool, canonicalJson(body)));

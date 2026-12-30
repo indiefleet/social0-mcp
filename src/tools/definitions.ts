@@ -454,8 +454,8 @@ const RAW_TOOL_DEFINITIONS: Tool[] = [
           default: "7d",
           description: "Lookback window. Use custom with since/until.",
         },
-        since: { type: "string", description: "ISO 8601 start (range=custom)" },
-        until: { type: "string", description: "ISO 8601 end (range=custom)" },
+        since: { type: "string", description: "ISO 8601 start (range=custom). A bare date is the start of that day, UTC." },
+        until: { type: "string", description: "ISO 8601 end (range=custom). A bare date includes that whole day, UTC." },
         account: {
           type: "string",
           description: "Connected account UUID or unambiguous platform name",
@@ -496,8 +496,8 @@ const RAW_TOOL_DEFINITIONS: Tool[] = [
           default: "7d",
           description: "Lookback window. Use custom with since/until.",
         },
-        since: { type: "string", description: "ISO 8601 start (range=custom)" },
-        until: { type: "string", description: "ISO 8601 end (range=custom)" },
+        since: { type: "string", description: "ISO 8601 start (range=custom). A bare date is the start of that day, UTC." },
+        until: { type: "string", description: "ISO 8601 end (range=custom). A bare date includes that whole day, UTC." },
         account: {
           type: "string",
           description: "Connected account UUID or unambiguous platform name",
@@ -582,8 +582,8 @@ const RAW_TOOL_DEFINITIONS: Tool[] = [
           default: "7d",
           description: "Lookback window. Use custom with since/until.",
         },
-        since: { type: "string", description: "ISO 8601 start (range=custom)" },
-        until: { type: "string", description: "ISO 8601 end (range=custom)" },
+        since: { type: "string", description: "ISO 8601 start (range=custom). A bare date is the start of that day, UTC." },
+        until: { type: "string", description: "ISO 8601 end (range=custom). A bare date includes that whole day, UTC." },
         account: {
           type: "string",
           description: "Connected account UUID or unambiguous platform name",

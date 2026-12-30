@@ -209,8 +209,8 @@ const freshSchema = z
 
 const windowFields = {
   range: windowRangeSchema.optional(),
-  since: z.string().optional().describe("ISO 8601 start (range=custom)"),
-  until: z.string().optional().describe("ISO 8601 end (range=custom)"),
+  since: z.string().optional().describe("ISO 8601 start (range=custom). A bare date is the start of that day, UTC."),
+  until: z.string().optional().describe("ISO 8601 end (range=custom). A bare date includes that whole day, UTC."),
   account: accountRefSchema.optional().describe("Limit to one connected account"),
   fresh: freshSchema,
 };

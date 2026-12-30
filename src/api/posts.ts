@@ -1,6 +1,6 @@
-import { idempotencyKeyFor, rememberPost } from "../lib/idempotency.js";
+import { forgetPosts, idempotencyKeyFor, rememberedPost, rememberPost } from "../lib/idempotency.js";
 import type { ListPostsResponse, PostDetail, PostSummary, ScheduleResult } from "../types/index.js";
-import { apiClient } from "./client.js";
+import { apiClient, Social0ApiError } from "./client.js";
 
 export interface CreatePostPayload {
   content: string;
@@ -47,6 +47,19 @@ function buildQuery(params: ListPostsParams): string {
 }
 
 /**
+ * Before a request is repeated: if the post it made was deleted since, in the
+ * dashboard or another app, it is a new request. The API would answer it with
+ * the deleted post, which then read as created or scheduled.
+ */
+async function releaseIfDeleted(tool: string, body: unknown, explicitKey: string | undefined): Promise<void> {
+  const postId = explicitKey ? undefined : rememberedPost(tool, body);
+  if (!postId) return;
+  await getPost(postId).catch((error: unknown) => {
+    if (error instanceof Social0ApiError && error.status === 404) forgetPosts([postId]);
+  });
+}
+
+/**
  * Every create/publish call sends an Idempotency-Key: the caller's, or one
  * derived from the request (see `idempotencyKeyFor`), so a retried tool call
  * replays the first result instead of posting again.
@@ -55,6 +68,7 @@ export async function createPost(
   payload: CreatePostPayload,
   idempotencyKey?: string,
 ): Promise<{ id: string }> {
+  await releaseIfDeleted("create_draft", payload, idempotencyKey);
   const created = await apiClient.post<{ id: string }>("/posts", payload, {
     idempotencyKey: idempotencyKeyFor("create_draft", payload, idempotencyKey),
   });
@@ -145,6 +159,7 @@ export async function scheduleContent(
   payload: CreatePostPayload & SchedulePostPayload,
   idempotencyKey?: string,
 ): Promise<ScheduleResult> {
+  await releaseIfDeleted("schedule_content", payload, idempotencyKey);
   const scheduled = await apiClient.post<ScheduleResult>("/posts/schedule", payload, {
     idempotencyKey: idempotencyKeyFor("schedule_content", payload, idempotencyKey),
   });
@@ -161,6 +176,7 @@ export async function bulkDeletePosts(
 }
 
 export async function duplicatePost(postId: string, idempotencyKey?: string): Promise<{ id: string }> {
+  await releaseIfDeleted("duplicate_post", { post_id: postId }, idempotencyKey);
   const copy = await apiClient.post<{ id: string }>(`/posts/${postId}/duplicate`, undefined, {
     idempotencyKey: idempotencyKeyFor("duplicate_post", { post_id: postId }, idempotencyKey),
   });

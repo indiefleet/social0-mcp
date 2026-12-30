@@ -351,3 +351,100 @@ describe("the same post again after deleting it", () => {
     assert.notEqual(keys[2], keys[0], "the API would answer with the deleted post");
   });
 });
+
+describe("what an agent reads after trouble", () => {
+  it("a failing gateway on a write says it may have gone through, and how to find out", async () => {
+    routes["POST /inbox/comments/c1/reply"] = { status: 504 };
+    routes["POST /posts/publish"] = { status: 502 };
+    const reply = await callTool("reply_to_comment", { comment_id: "c1", publication_id: POST, text: "hi" });
+    assert.match(reply.text, /may have gone through\. Check before you send it again/);
+    const post = await callTool("publish_now", { content: "gateway", platforms: ["linkedin"] });
+    assert.match(post.text, /exactly the same arguments/);
+    routes["POST /posts/publish"] = { status: 503, body: { error: { code: "unavailable", message: "Try later" } } };
+    assert.doesNotMatch((await callTool("publish_now", { content: "down", platforms: ["linkedin"] })).text, /may have/);
+  });
+
+  it("blames the workspace role only when the role was refused", async () => {
+    const call = () => callTool("list_posts", { workspace_id: WS });
+    routes["GET /posts"] = { status: 403, body: { error: { code: "forbidden", message: "Ask the team owner to renew the plan." } } };
+    assert.doesNotMatch((await call()).text, /role/);
+    routes["GET /posts"] = { status: 403, body: { error: { code: "forbidden", message: "No.", details: { required_permission: "publish" } } } };
+    assert.match((await call()).text, /needs publish\) This workspace role/);
+  });
+
+  for (const [tool, args, route] of [
+    ["schedule_content", { content: "gone", platforms: ["linkedin"], scheduled_at: "2027-01-05T09:00:00Z" }, "POST /posts/schedule"],
+    ["duplicate_post", { post_id: POST }, `POST /posts/${POST}/duplicate`],
+  ] as const) {
+    it(`${tool} repeated after the post was deleted elsewhere makes a new one`, async () => {
+      const byKey = new Map<string, string>();
+      routes[route] = (c) => {
+        const key = c.headers["Idempotency-Key"]!;
+        if (!byKey.has(key)) byKey.set(key, `9b2c1a7e-0000-4000-8000-0000000000a${byKey.size}`);
+        return { status: 201, body: { id: byKey.get(key), post_id: byKey.get(key), scheduled_at: "x", status: "scheduled" } };
+      };
+      routes["GET /posts/9b2c1a7e-0000-4000-8000-0000000000a0"] = { body: { id: "a0" } };
+      await callTool(tool, args);
+      await callTool(tool, args);
+      assert.equal(byKey.size, 1);
+      routes["GET /posts/9b2c1a7e-0000-4000-8000-0000000000a0"] = { status: 404, body: { error: { code: "not_found", message: "Post not found" } } };
+      assert.match((await callTool(tool, args)).text, /0000000000a1/);
+      assert.equal(byKey.size, 2);
+    });
+  }
+
+  it("create_draft does not report a draft that is gone", async () => {
+    routes["POST /posts"] = { status: 201, body: { id: POST } };
+    routes[`GET /posts/${POST}`] = { status: 404, body: { error: { code: "not_found", message: "Post not found" } } };
+    const r = await callTool("create_draft", { content: "gone draft", platforms: ["linkedin"] });
+    assert.equal(r.isError, true);
+    assert.match(r.text, /deleted since/);
+  });
+});
+
+describe("custom ranges", () => {
+  const none = { range: "custom", since: "2026-12-07", until: "2026-12-07", publications: [], by_platform: [], top_posts: [], totals: {} };
+
+  it("a bare date is that whole day", async () => {
+    routes["GET /analytics/overview"] = { body: none };
+    await callTool("get_analytics", { since: "2026-12-07", until: "2026-12-07" });
+    const q = calls.at(-1)!.url.searchParams;
+    assert.equal(q.get("since"), "2026-12-07T00:00:00.000Z");
+    assert.equal(q.get("until"), "2026-12-07T23:59:59.999Z");
+  });
+
+  it("refuses what the API would replace with the last 7 days", async () => {
+    for (const range of [{ since: "last monday" }, { since: "2026-12-08", until: "2026-12-07" }, { since: "2999-01-01" }]) {
+      const r = await callTool("get_analytics", range);
+      assert.equal(r.isError, true, JSON.stringify(range));
+    }
+    assert.equal(calls.length, 0);
+  });
+});
+
+describe("analytics and comments", () => {
+  const empty = { views: null, impressions: null, likes: null, comments: null, shares: null, reposts: null, quotes: null, engagement: null };
+
+  it("says which publications are missing from the totals", async () => {
+    const failed = { platform: "twitter_x", status: "error", error: "X rate limit reached", metrics: empty };
+    routes["GET /analytics/overview"] = { body: { range: "7d", since: "2026-12-24", until: "2026-12-30", publications: [failed, failed], by_platform: [], top_posts: [], totals: empty } };
+    const r = await callTool("get_analytics", {});
+    assert.match(r.text, /2 publications on twitter_x not counted: X rate limit reached/);
+    assert.doesNotMatch(r.text, /0 shares/);
+  });
+
+  it("a post without live metrics is not a post without engagement", async () => {
+    routes[`GET /analytics/posts/${POST}`] = { body: { post_id: POST, publications: [], totals: empty } };
+    assert.match((await callTool("get_post_analytics", { post_id: POST })).text, /No analytics are available/);
+  });
+
+  it("gives each reply its own comment_id", async () => {
+    const c = (id: string, is_own: boolean) => ({ id, platform: "facebook", publication_id: POST, post_snippet: "Launch", author_name: "Ann", author_handle: null, text: id, is_own });
+    routes["GET /inbox/comments"] = {
+      body: { range: "7d", since: "2026-12-24", until: "2026-12-30", has_more: false, threads: [{ comment: c("parent", false), replies: [c("mine", true), c("spam", false)], answered: true }] },
+    };
+    const { text } = await callTool("list_inbox_comments", {});
+    assert.match(text, /comment_id=spam/);
+    assert.doesNotMatch(text, /comment_id=mine/);
+  });
+});

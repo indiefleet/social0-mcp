@@ -25,7 +25,8 @@ beforeEach(() => {
   keys = [];
   globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
     const headers = (init?.headers ?? {}) as Record<string, string>;
-    keys.push(headers["Idempotency-Key"]);
+    // A repeat first reads whether its post still exists; only what is sent counts here.
+    if (init?.method !== "GET") keys.push(headers["Idempotency-Key"]);
     return new Response(
       JSON.stringify({ id: "p1", post_id: "p1", tracking_id: "t1", status: "queued" }),
       { status: 202, headers: { "Content-Type": "application/json" } },
