@@ -337,7 +337,7 @@ const RAW_TOOL_DEFINITIONS: Tool[] = [
         data: {
           type: "string",
           description:
-            "Base64 file bytes or a data: URL (data:image/png;base64,...).",
+            "Base64 file bytes or a data: URL (data:image/png;base64,...). For files up to 20 MB; use url or file_path for larger ones.",
         },
         filename: {
           type: "string",

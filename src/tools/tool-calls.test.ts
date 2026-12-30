@@ -563,3 +563,19 @@ describe("schedule_content repeated with its own key", () => {
     });
   }
 });
+
+it("post_again says when it returns the post it already made", async () => {
+  const source = "9b2c1a7e-0000-4000-8000-0000000000e0";
+  routes[`POST /posts/${source}/post-again`] = { status: 202, body: { post_id: POST, tracking_id: MASTODON, stream_url: null } };
+  assert.match((await callTool("post_again", { post_id: source })).text, /Published as a new post/);
+  assert.match((await callTool("post_again", { post_id: source })).text, /nothing new was sent/);
+  assert.equal(calls[0]!.headers["Idempotency-Key"], calls[1]!.headers["Idempotency-Key"]);
+});
+
+it("delete_webhook does not claim to delete one that is not there", async () => {
+  routes[`GET /webhooks/${POST}`] = { status: 404, body: { error: { code: "not_found", message: "Webhook not found" } } };
+  routes[`DELETE /webhooks/${POST}`] = { status: 204 };
+  assert.equal((await callTool("delete_webhook", { webhook_id: POST })).isError, true);
+  routes[`GET /webhooks/${POST}`] = { body: { id: POST } };
+  assert.match((await callTool("delete_webhook", { webhook_id: POST })).text, /Webhook deleted/);
+});

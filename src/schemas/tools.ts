@@ -127,7 +127,7 @@ export const uploadMediaInputSchema = z
       .min(1)
       .optional()
       .describe(
-        "Base64-encoded file bytes, or a data: URL (data:image/png;base64,...).",
+        "Base64-encoded file bytes, or a data: URL (data:image/png;base64,...). For files up to 20 MB; use url or file_path for larger ones.",
       ),
     filename: z
       .string()

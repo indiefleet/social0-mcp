@@ -21,6 +21,8 @@ type SentRequest = {
   postId?: string;
   /** Goes up when that post is deleted, so the same request is new again. */
   generation: number;
+  /** The post a live publish answered with. Never released: that would post twice. */
+  answeredWith?: string;
   /** That post is deleted; the window starts over with the next send. */
   released?: boolean;
 };
@@ -50,6 +52,15 @@ function requestDigest(tool: string, json: string): string {
 /** The post this same request made earlier, if this process knows one. */
 export function rememberedPost(tool: string, body: unknown): string | undefined {
   return sentRequests.get(requestDigest(tool, canonicalJson(body)))?.postId;
+}
+
+/** Whether this request was answered with this same post before: a stored answer, nothing new was sent. */
+export function isRepeatedAnswer(tool: string, body: unknown, postId: string): boolean {
+  const sent = sentRequests.get(requestDigest(tool, canonicalJson(body)));
+  if (!sent) return false;
+  const repeated = sent.answeredWith === postId;
+  sent.answeredWith = postId;
+  return repeated;
 }
 
 /** Note which post a request made, so deleting that post can release its key. */

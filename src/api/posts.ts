@@ -1,4 +1,4 @@
-import { forgetPosts, idempotencyKeyFor, rememberedPost, rememberPost } from "../lib/idempotency.js";
+import { forgetPosts, idempotencyKeyFor, isRepeatedAnswer, rememberedPost, rememberPost } from "../lib/idempotency.js";
 import type { ListPostsResponse, PostDetail, PostSummary, ScheduleResult } from "../types/index.js";
 import { apiClient, Social0ApiError } from "./client.js";
 
@@ -207,10 +207,13 @@ export async function duplicatePost(
 export async function postAgain(
   postId: string,
   idempotencyKey?: string,
-): Promise<{ post_id: string; tracking_id: string | null; stream_url: string | null; warning?: string } & ReplayedFailure> {
-  return apiClient.post(`/posts/${postId}/post-again`, undefined, {
+): Promise<{ post_id: string; tracking_id: string | null; stream_url: string | null; warning?: string; repeated?: true } & ReplayedFailure> {
+  const again = await apiClient.post<Awaited<ReturnType<typeof postAgain>>>(`/posts/${postId}/post-again`, undefined, {
     idempotencyKey: idempotencyKeyFor("post_again", { post_id: postId }, idempotencyKey),
   });
+  // With a key of its own the caller asked for the same answer.
+  const repeated = !idempotencyKey && isRepeatedAnswer("post_again", { post_id: postId }, again.post_id);
+  return repeated ? { ...again, repeated: true } : again;
 }
 
 export interface AutoPlugPayload {

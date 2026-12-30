@@ -683,7 +683,9 @@ export const handlePostAgain = (input: PostActionInput) =>
     "post again",
     () => postsApi.postAgain(input.post_id, input.idempotency_key),
     (d: Awaited<ReturnType<typeof postsApi.postAgain>>) =>
-      d.tracking_id
+      d.repeated && !d.job_status
+        ? `This repeats an earlier call: ${d.post_id} is the post made then, and nothing new was sent. To publish it once more, pass a new idempotency_key.`
+        : d.tracking_id
         ? publishStartedMessage("Published as a new post.", { ...d, tracking_id: d.tracking_id }).message
         : "New post created.",
   );
@@ -739,7 +741,15 @@ export const handleUpdateWebhook = ({ webhook_id, ...body }: UpdateWebhookInput)
   );
 
 export const handleDeleteWebhook = (input: WebhookIdInput) =>
-  jsonCall("delete webhook", () => webhooksApi.deleteWebhook(input.webhook_id), "Webhook deleted.");
+  jsonCall(
+    "delete webhook",
+    async () => {
+      // The API answers a delete the same for a webhook that isn't there.
+      await webhooksApi.getWebhook(input.webhook_id);
+      await webhooksApi.deleteWebhook(input.webhook_id);
+    },
+    "Webhook deleted.",
+  );
 
 export const handleListWebhookDeliveries = ({ webhook_id, ...query }: ListWebhookDeliveriesInput) =>
   jsonCall("list webhook deliveries", () =>

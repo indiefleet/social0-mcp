@@ -189,7 +189,7 @@ Response highlights:
 
 Phases you will see: `platform_queued`, `platform_uploading`, `platform_success`, `platform_failed`.
 
-Poll every 2–5s for video / multi-platform jobs.
+Poll after 5 seconds, then every 15 to 30: every check counts against the hourly request limit that publishing uses too.
 
 ---
 
