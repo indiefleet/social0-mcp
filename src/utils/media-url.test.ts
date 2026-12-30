@@ -6,7 +6,8 @@
  */
 
 import assert from "node:assert/strict";
-import { afterEach, beforeEach, describe, it } from "node:test";
+import dns from "node:dns/promises";
+import { afterEach, beforeEach, describe, it, mock } from "node:test";
 
 process.env.SOCIAL0_MCP_NO_DOTENV = "true";
 process.env.SOCIAL0_API_KEY = "sk_live_test";
@@ -54,7 +55,7 @@ describe("isBlockedHostname", () => {
   });
 
   it("blocks IPv6 loopback, ULA, link-local and IPv4-mapped private hosts", () => {
-    for (const raw of ["http://[::1]/", "http://[::]/", "http://[fd12:3456::1]/", "http://[fe80::1]/", "http://[::ffff:127.0.0.1]/", "http://[::ffff:169.254.169.254]/"]) {
+    for (const raw of ["http://[::1]/", "http://[::]/", "http://[fd12:3456::1]/", "http://[fe80::1]/", "http://[::ffff:127.0.0.1]/", "http://[::ffff:169.254.169.254]/", "http://[64:ff9b::7f00:1]/", "http://[::127.0.0.1]/", "http://[fec0::1]/"]) {
       assert.equal(isBlockedHostname(new URL(raw).hostname), true, raw);
     }
   });
@@ -111,6 +112,18 @@ describe("readMediaFromUrl", () => {
     replies.push(file(Buffer.from([0xff, 0xd8, 0xff, 0xe0]), "application/octet-stream"));
     const media = await readMediaFromUrl("https://cdn.example.com/blob", { mimeType: "image/JPG" });
     assert.equal(media.mimeType, "image/jpeg");
+  });
+
+  it("refuses a public name that resolves to a private address, on every hop", async () => {
+    const lookup = mock.method(dns, "lookup", (async (host: string) =>
+      host === "inside.example.com" ? [{ address: "169.254.169.254", family: 4 }] : [{ address: "93.184.215.14", family: 4 }]) as never);
+    try {
+      await assert.rejects(readMediaFromUrl("https://inside.example.com/a.png"), /private network/);
+      replies.push(redirect("https://inside.example.com/a.png"));
+      await assert.rejects(readMediaFromUrl("https://cdn.example.com/a.png"), /private network/);
+    } finally {
+      lookup.mock.restore();
+    }
   });
 
   it("refuses an empty download", async () => {

@@ -1,5 +1,7 @@
 import {
+  ListResourceTemplatesRequestSchema,
   ListResourcesRequestSchema,
+  McpError,
   ReadResourceRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -134,15 +136,20 @@ export function readMcpResource(
   };
 }
 
+/** The code the MCP spec gives for a resource that does not exist. */
+const RESOURCE_NOT_FOUND = -32002;
+
 export function registerMcpResources(server: Server): void {
   server.setRequestHandler(ListResourcesRequestSchema, async () => ({
     resources: listMcpResources(),
   }));
 
+  server.setRequestHandler(ListResourceTemplatesRequestSchema, async () => ({ resourceTemplates: [] }));
+
   server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
     const resource = readMcpResource(request.params.uri);
     if (!resource) {
-      throw new Error(`Unknown resource: ${request.params.uri}`);
+      throw new McpError(RESOURCE_NOT_FOUND, `Unknown resource: ${request.params.uri}`);
     }
     return {
       contents: [

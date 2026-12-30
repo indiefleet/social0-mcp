@@ -23,12 +23,14 @@ All notable changes to the Social0 MCP server are documented here.
 - `create_draft` reports the draft even when reading it back fails
 - `list_inbox_comments` with `unanswered_only` no longer says there are none while older pages remain, and `since` / `until` apply whatever `range` says
 - `upload_media` reads the file type from its contents, so a WebP served as `photo.jpg` uploads, and a file that is no supported image or video is refused before uploading
+- `resources/templates/list` is answered, and an unknown resource returns the MCP "not found" code
 - Mastodon accounts can be named, filtered and suggested like the others
 - An API key with a line break inside is refused at start without being printed. An empty `SOCIAL0_API_URL` means the default, and `SOCIAL0_MAX_RETRIES=0` turns retries off
 - Replies show the warning when only part of a message was sent
 
 ### Security
 
+- `upload_media` refuses a `url` whose host name resolves to a private address
 - Comment and DM text loses invisible tag characters too, and no spelling of the closing tag ends the quoted block
 
 ## [0.6.2] - 2026-12-14

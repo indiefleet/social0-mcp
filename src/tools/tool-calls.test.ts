@@ -272,6 +272,24 @@ describe("inbox and analytics", () => {
   });
 });
 
+describe("protocol", () => {
+  async function connected() {
+    const server = createMcpServer();
+    const client = new Client({ name: "test", version: "0" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    return client;
+  }
+
+  it("answers resources/templates/list, which hosts call because resources are advertised", async () => {
+    assert.deepEqual((await (await connected()).listResourceTemplates()).resourceTemplates, []);
+  });
+
+  it("an unknown resource is -32002, not an internal error", async () => {
+    await assert.rejects((await connected()).readResource({ uri: "social0://nope" }), (e: any) => e.code === -32002);
+  });
+});
+
 describe("accounts", () => {
   it("publishes to Mastodon by name", async () => {
     routes["POST /posts/publish"] = { status: 202, body: { post_id: POST, tracking_id: "t", status: "queued" } };

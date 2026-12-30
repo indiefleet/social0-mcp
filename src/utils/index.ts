@@ -1,3 +1,4 @@
+import dns from "node:dns/promises";
 import { readFile, stat } from "node:fs/promises";
 import { basename } from "node:path";
 import { guessMimeType } from "./logger.js";
@@ -134,13 +135,14 @@ function isBlockedIpv4(host: string): boolean {
 
 /**
  * IPv6 literal (brackets removed) that is unspecified, loopback, unique-local,
- * link-local, or an IPv4-mapped address of a blocked IPv4 host. URL parsing
+ * link-local, site-local, or an IPv4-mapped, IPv4-compatible or NAT64 address
+ * of a blocked IPv4 host. URL parsing
  * normalizes `[::ffff:127.0.0.1]` to `[::ffff:7f00:1]`, so both forms are read.
  */
 function isBlockedIpv6(host: string): boolean {
   if (!host.includes(":")) return false;
   if (host === "::" || host === "::1") return true;
-  const mapped = /^::ffff:(.+)$/.exec(host);
+  const mapped = /^(?:::ffff:|64:ff9b::|::)([0-9a-f]{1,4}:[0-9a-f]{1,4}|[\d.]+)$/.exec(host) ?? /^::ffff:(.+)$/.exec(host);
   if (mapped?.[1]) {
     const tail = mapped[1];
     if (tail.includes(".")) return isBlockedIpv4(tail);
@@ -154,7 +156,7 @@ function isBlockedIpv6(host: string): boolean {
   }
   const first = host.split(":")[0] ?? "";
   if (/^f[cd][0-9a-f]{0,2}$/.test(first) && first.length === 4) return true; // fc00::/7
-  if (/^fe[89ab][0-9a-f]$/.test(first)) return true; // fe80::/10
+  if (/^fe[89a-f][0-9a-f]$/.test(first)) return true; // fe80::/10, fec0::/10
   return false;
 }
 
@@ -181,6 +183,17 @@ function assertFetchableUrl(url: URL): void {
 }
 
 /**
+ * A public name can point at a private address. A name that does not resolve
+ * here is left to fetch, which may go through a proxy that can.
+ */
+async function assertPublicAddress(url: URL): Promise<void> {
+  const addresses = await dns.lookup(url.hostname.replace(/^\[|\]$/g, ""), { all: true }).catch(() => []);
+  if (addresses.some(({ address }) => isBlockedHostname(address))) {
+    throw new MediaUrlError("URL host is not allowed (it resolves to a private network address).");
+  }
+}
+
+/**
  * GET a media URL, following redirects by hand so every hop's host is checked:
  * with `redirect: "follow"` a public URL could bounce the server to a private
  * address (cloud metadata, the user's LAN) and the bytes would be uploaded and
@@ -193,6 +206,7 @@ async function fetchPublicUrl(
   let current = start;
   for (let hop = 0; ; hop += 1) {
     assertFetchableUrl(current);
+    await assertPublicAddress(current);
     const response = await fetch(current, {
       method: "GET",
       redirect: "manual",
