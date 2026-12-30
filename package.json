@@ -35,8 +35,22 @@
     "social0",
     "social-media",
     "model-context-protocol",
+    "mcp-server",
     "cursor",
-    "claude"
+    "claude",
+    "chatgpt",
+    "social-media-scheduler",
+    "social-media-automation",
+    "schedule-posts",
+    "instagram",
+    "tiktok",
+    "youtube",
+    "linkedin",
+    "twitter",
+    "threads",
+    "bluesky",
+    "pinterest",
+    "mastodon"
   ],
   "license": "MIT",
   "publishConfig": {

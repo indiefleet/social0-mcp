@@ -6,6 +6,7 @@ All notable changes to the Social0 MCP server are documented here.
 
 ### Added
 
+- Server instructions sent on connect: when to use Social0 and the order to call the tools
 - `schedule_post` and `schedule_content` take an optional `timezone` (IANA name or `default`) for a `scheduled_at` without an offset. The reply labels the time `(UTC)` and carries a `warning` when a local time had no `timezone`, or when `timezone` was ignored
 
 ### Fixed
