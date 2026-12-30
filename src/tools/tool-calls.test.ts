@@ -299,6 +299,22 @@ describe("accounts", () => {
     assert.deepEqual(sent("POST")[0]!.body.platforms, [MASTODON]);
   });
 
+  it("says an account needs a reconnect instead of claiming there is none", async () => {
+    routes["GET /accounts"] = {
+      body: { data: [{ id: ACCOUNT, platform: "linkedin", username: "co", is_active: false, token_status: "expired" }] },
+    };
+    for (const platforms of [["linkedin"], [ACCOUNT, "linkedin"]]) {
+      const res = await callTool("publish_now", { content: "x", platforms });
+      assert.match(res.text, /linkedin account @co is not active/);
+      assert.doesNotMatch(res.text, /No (active )?connected/);
+    }
+  });
+
+  it("points to the connections page of the server in use", async () => {
+    const res = await callTool("publish_now", { content: "x", platforms: ["youtube"] });
+    assert.match(res.text, /http:\/\/api\.test\/connections/);
+  });
+
   it("matches an account UUID in any case next to a platform name", async () => {
     routes["POST /posts/publish"] = { status: 202, body: { post_id: POST, tracking_id: "t", status: "queued" } };
     const res = await callTool("publish_now", { content: "case", platforms: [ACCOUNT.toUpperCase(), "mastodon"] });

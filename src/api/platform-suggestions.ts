@@ -3,6 +3,7 @@ import {
   platformsForForm,
   type PostForm,
 } from "../lib/content-types.js";
+import { CONNECTIONS_URL } from "../config.js";
 import type { Platform, PlatformSuggestion } from "../types/index.js";
 import { SUPPORTED_PLATFORMS } from "../types/index.js";
 import { inferPostForm } from "../utils/post-form.js";
@@ -234,7 +235,7 @@ export function suggestPlatforms(input: {
       suggestions.push({
         platform,
         recommended: false,
-        reason: `${label} is not connected — connect at social0.app/dashboard/connections`,
+        reason: `${label} is not connected — connect at ${CONNECTIONS_URL}`,
       });
       continue;
     }

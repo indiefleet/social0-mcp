@@ -44,6 +44,10 @@ export const config = {
   maxRetries: parseIntAtLeast(0, process.env.SOCIAL0_MAX_RETRIES, 3),
 } as const;
 
+/** Where accounts are connected: the Social0 dashboard, or the self-hosted instance in use. */
+export const CONNECTIONS_URL =
+  host === "https://api.social0.app" ? "https://social0.app/dashboard/connections" : `${host}/connections`;
+
 export function isValidApiKey(key: string): boolean {
   return key.startsWith("sk_live_") || key.startsWith("s0_live_");
 }

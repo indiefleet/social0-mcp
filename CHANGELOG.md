@@ -25,6 +25,7 @@ All notable changes to the Social0 MCP server are documented here.
 - `upload_media` reads the file type from its contents, so a WebP served as `photo.jpg` uploads, and a file that is no supported image or video is refused before uploading
 - `resources/templates/list` is answered, and an unknown resource returns the MCP "not found" code
 - The `social0-mcp` alias installs the current `@social0/mcp` instead of 0.5.0
+- An account whose login expired is reported as such, not as "not connected", and links to the connections page are right on a self-hosted instance
 - Mastodon accounts can be named, filtered and suggested like the others
 - An API key with a line break inside is refused at start without being printed. An empty `SOCIAL0_API_URL` means the default, and `SOCIAL0_MAX_RETRIES=0` turns retries off
 - Replies show the warning when only part of a message was sent

@@ -17,6 +17,7 @@ import type {
   MetricSet,
   WindowRange,
 } from "../types/index.js";
+import { CONNECTIONS_URL } from "../config.js";
 import { resolveAccountIds } from "../utils/accounts.js";
 import {
   emptyPageWithMoreNote,
@@ -133,7 +134,7 @@ function coverageNotes(
   }
   for (const a of data.accounts_needing_reconnect ?? []) {
     notes.push(
-      `Reconnect needed for ${a.platform}${a.username ? ` (@${a.username})` : ""} at https://social0.app/dashboard/connections`,
+      `Reconnect needed for ${a.platform}${a.username ? ` (@${a.username})` : ""} at ${CONNECTIONS_URL}`,
     );
   }
   for (const p of data.unsupported ?? []) {
