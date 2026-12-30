@@ -67,7 +67,9 @@ type WindowInput = {
 async function windowQuery(
   input: WindowInput,
 ): Promise<AnalyticsWindowQuery | { error: string }> {
-  const range = input.since || input.until ? (input.range ?? "custom") : input.range;
+  // The API reads since / until only with range=custom; hosts often fill in the
+  // default range next to them, and got the last 7 days instead.
+  const range = input.since || input.until ? "custom" : input.range;
   let accountId: string | undefined;
   if (input.account) {
     const resolved = await resolveAccount(input.account);
@@ -259,6 +261,14 @@ export async function handleListInboxComments(
           ]),
         );
       }
+      if (input.unanswered_only && data.has_more && data.next_before) {
+        return textResult(
+          withNotes(
+            `All ${data.threads.length} comment threads on this page are answered, but older publications remain. Call again with before="${data.next_before}" to keep scanning.`,
+            [...pagingNotes, ...coverageNotes(data, "comments")],
+          ),
+        );
+      }
       return textResult(
         withNotes(
           input.unanswered_only
@@ -314,7 +324,7 @@ export async function handleReplyToComment(
       ...(input.media_id ? { media_id: input.media_id } : {}),
     });
     return textResult(
-      `Reply posted${result.reply_id ? ` (id ${result.reply_id})` : ""}.`,
+      `Reply posted${result.reply_id ? ` (id ${result.reply_id})` : ""}.${result.warning ? ` Warning: ${result.warning}` : ""}`,
     );
   } catch (error) {
     return handleApiError("reply to comment", error);
@@ -471,7 +481,7 @@ export async function handleReplyToDm(
       ...(input.media_id ? { media_id: input.media_id } : {}),
     });
     return textResult(
-      `Message sent${result.message_id ? ` (id ${result.message_id})` : ""}.`,
+      `Message sent${result.message_id ? ` (id ${result.message_id})` : ""}.${result.warning ? ` Warning: ${result.warning}` : ""}`,
     );
   } catch (error) {
     return handleApiError("reply to DM", error);

@@ -11,6 +11,7 @@ const platformEnum = [
   "twitter_x",
   "threads",
   "bluesky",
+  "mastodon",
 ] as const;
 
 const postStatusEnum = [
@@ -443,7 +444,7 @@ const RAW_TOOL_DEFINITIONS: Tool[] = [
   {
     name: "get_analytics",
     description:
-      "Live performance metrics for posts published through Social0 in a date window: totals, per-platform breakdown, daily series, and top posts. Metrics are read from each network at call time. Use when the user asks how their posts are doing, which platform performs best, or for engagement/views numbers. Example: 'How did my posts do last month?'",
+      "Live performance metrics for posts published through Social0 in a date window: totals, per-platform breakdown, and top posts. Metrics are read from each network at call time. Use when the user asks how their posts are doing, which platform performs best, or for engagement/views numbers. Example: 'How did my posts do last month?'",
     inputSchema: {
       type: "object",
       properties: {
@@ -666,7 +667,7 @@ const RAW_TOOL_DEFINITIONS: Tool[] = [
   {
     name: "connect_account",
     description:
-      "Start connecting a social account. Returns an authorization_url: give the link to the user to open and approve in their browser (you cannot complete it), then call list_accounts. X (twitter_x) and Bluesky must be connected from the Social0 dashboard; the server says so.",
+      "Start connecting a social account. Returns an authorization_url: give the link to the user to open and approve in their browser (you cannot complete it), then call list_accounts. X (twitter_x), Bluesky and Mastodon must be connected from the Social0 dashboard; the server says so.",
     inputSchema: {
       type: "object",
       properties: { platform: { type: "string", enum: [...platformEnum] } },

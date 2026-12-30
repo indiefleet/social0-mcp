@@ -10,7 +10,7 @@ Guidance for AI agents (and humans) using this MCP server.
 
 - **Package:** `@social0/mcp` (local stdio process; unscoped `social0-mcp` is a deprecated alias)
 - **Auth:** `SOCIAL0_API_KEY` → `Authorization: Bearer …` on `https://api.social0.app/v1`
-- **Not included:** OAuth / connecting social accounts (user does that in the dashboard)
+- **Connecting social accounts:** `connect_account` returns a link the user opens and approves; X, Bluesky and Mastodon connect in the dashboard
 - **Sibling tool:** CLI package [`social0`](https://www.npmjs.com/package/social0), preferred for terminals, Cursor agents, and CI
 
 ## Setup checklist
@@ -106,6 +106,8 @@ Includes per-platform publication rows and URLs when available.
 | `platform_options` | no | |
 
 Returns `tracking_id`. **Always poll** `get_publish_status` for multi-platform or video posts.
+
+`content` is not accepted: change the text with `update_draft` first. On a `failed` or `partial` post, pass only `post_id` (and a new `idempotency_key`): it is sent again to the accounts that failed only, and its accounts, media and options can no longer change.
 
 ---
 
@@ -315,9 +317,15 @@ before calling.
 
 ---
 
+## Arguments and lost answers
+
+- A tool refuses arguments it does not take, and says which ones it does. Nothing is sent. For example `publish_now` refuses `scheduled_at`: use `schedule_content`.
+- When an answer is lost (timeout, dropped connection), the error says whether the call may have gone through. For create and publish tools, call again with exactly the same arguments: you get the first result, not a second post. For replies, look before you send again.
+- `success: false` with `job_status` means this repeats a call whose publish has since failed. Nothing was sent again.
+
 ## Platform names
 
-Canonical: `linkedin`, `facebook`, `instagram`, `youtube`, `pinterest`, `tiktok`, `twitter_x`, `threads`, `bluesky`.
+Canonical: `linkedin`, `facebook`, `instagram`, `youtube`, `pinterest`, `tiktok`, `twitter_x`, `threads`, `bluesky`, `mastodon`.
 
 Aliases: `x`/`twitter` → `twitter_x`; `ig` → `instagram`; `fb` → `facebook`; `yt` → `youtube`; `li` → `linkedin`; `bsky` → `bluesky`; `pin` → `pinterest`.
 

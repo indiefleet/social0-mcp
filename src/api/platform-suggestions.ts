@@ -17,6 +17,7 @@ const PLATFORM_LABELS: Record<Platform, string> = {
   twitter_x: "X (Twitter)",
   threads: "Threads",
   bluesky: "Bluesky",
+  mastodon: "Mastodon",
 };
 
 const FORM_PRIORITY: Record<PostForm, Platform[]> = {
@@ -29,6 +30,7 @@ const FORM_PRIORITY: Record<PostForm, Platform[]> = {
     "twitter_x",
     "threads",
     "bluesky",
+    "mastodon",
     "pinterest",
   ],
   image: [
@@ -39,6 +41,7 @@ const FORM_PRIORITY: Record<PostForm, Platform[]> = {
     "twitter_x",
     "threads",
     "bluesky",
+    "mastodon",
     "tiktok",
     "youtube",
   ],
@@ -49,6 +52,7 @@ const FORM_PRIORITY: Record<PostForm, Platform[]> = {
     "linkedin",
     "facebook",
     "bluesky",
+    "mastodon",
     "pinterest",
     "tiktok",
     "youtube",
@@ -58,6 +62,7 @@ const FORM_PRIORITY: Record<PostForm, Platform[]> = {
     "twitter_x",
     "threads",
     "bluesky",
+    "mastodon",
     "facebook",
     "instagram",
     "youtube",
@@ -114,7 +119,7 @@ function scorePlatform(
             : "Works for audience updates with native video",
       };
     }
-    if (platform === "twitter_x" || platform === "threads" || platform === "bluesky") {
+    if (platform === "twitter_x" || platform === "threads" || platform === "bluesky" || platform === "mastodon") {
       return {
         recommended: words <= 80,
         reason:
@@ -192,6 +197,12 @@ function scorePlatform(
         recommended: chars <= 300,
         reason:
           chars <= 300 ? "Short updates fit Bluesky" : "Consider shortening for Bluesky",
+      };
+    case "mastodon":
+      return {
+        recommended: chars <= 500,
+        reason:
+          chars <= 500 ? "Fits Mastodon's usual 500 characters" : "Over Mastodon's usual 500 characters; some servers allow more",
       };
     case "facebook":
       return { recommended: true, reason: "Text and link posts supported" };

@@ -1,4 +1,5 @@
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { forgetPosts } from "../lib/idempotency.js";
 import { scheduleTime } from "../lib/schedule-time.js";
 import { Social0ApiError } from "../api/client.js";
 import { accountsApi, mediaApi, postsApi, publishApi, webhooksApi } from "../api/index.js";
@@ -30,6 +31,7 @@ import type {
 } from "../schemas/tools.js";
 import type { Platform } from "../types/index.js";
 import { formatAccountsList, formatPostSummary, resolveAccountIds } from "../utils/accounts.js";
+import { getRequestWorkspaceId } from "../request-context.js";
 import { formatToolError, isUuid, resolveUploadMediaInput } from "../utils/index.js";
 import { resolvePostFormFromMediaIds, validatePlatformsForForm } from "../utils/post-form.js";
 
@@ -114,6 +116,20 @@ async function updateExistingPostTargets(input: {
     accountsApi.listAccounts(),
   ]);
 
+  // Already sent, so this repeats a call that timed out: its edit went in the
+  // first time. Go on to the publish request, whose Idempotency-Key gets the
+  // first call's answer, instead of reporting a publish that worked as failed.
+  if (post.status === "publishing" || post.status === "published") return null;
+  if (post.status === "failed" || post.status === "partial") {
+    return textResult(
+      formatToolError(
+        input.context,
+        `This post was already published with status "${post.status}", so its accounts, media and options can no longer change. To send it again to the accounts that failed, call publish_post with only post_id (and a new idempotency_key). To publish a changed version, use duplicate_post and edit the copy.`,
+      ),
+      true,
+    );
+  }
+
   let accountIds: string[];
   if (input.platforms !== undefined) {
     const resolved = resolveAccountIds(input.platforms, accounts);
@@ -160,13 +176,23 @@ async function updateExistingPostTargets(input: {
  * user, and must follow the job rather than publish again, which would post a
  * second time to the accounts that were queued.
  */
-function publishStartedMessage(started: string, result: { tracking_id: string; warning?: string }): {
-  message: string;
-  warning?: string;
-} {
-  const follow = `Use get_publish_status with tracking_id=${result.tracking_id} to monitor.`;
-  if (!result.warning) return { message: `${started} ${follow}` };
+function publishStartedMessage(
+  started: string,
+  result: { tracking_id: string; warning?: string } & postsApi.ReplayedFailure,
+): { success: boolean; message: string; warning?: string; job_status?: string } {
+  // The job is only visible in the workspace it was started in.
+  const workspaceId = getRequestWorkspaceId();
+  const follow = `Use get_publish_status with tracking_id=${result.tracking_id}${workspaceId ? ` and workspace_id=${workspaceId}` : ""} to monitor.`;
+  if (result.job_status) {
+    return {
+      success: false,
+      job_status: result.job_status,
+      message: `${result.message ?? "This repeats an earlier call whose publish job has since failed. Nothing was sent again."} In this server, publish_post with this post_id and a new idempotency_key sends the post again to the accounts that failed only.`,
+    };
+  }
+  if (!result.warning) return { success: true, message: `${started} ${follow}` };
   return {
+    success: true,
     warning: result.warning,
     message: `Only part of this post was queued: ${result.warning} The accounts that were not queued are marked failed on the post. Tell the user which ones. Do not publish again to retry them: that would post a second time to the accounts that were queued. ${follow}`,
   };
@@ -202,7 +228,8 @@ export async function handleCreatePost(input: CreatePostInput): Promise<CallTool
       input.idempotency_key,
     );
 
-    const post = await postsApi.getPost(created.id);
+    // The draft exists either way: a failed read is not a failed create.
+    const post = await postsApi.getPost(created.id).catch(() => ({ id: created.id }));
 
     return jsonResult({
       success: true,
@@ -250,6 +277,7 @@ export async function handleUpdatePost(input: UpdatePostInput): Promise<CallTool
 export async function handleDeletePost(input: DeletePostInput): Promise<CallToolResult> {
   try {
     await postsApi.deletePost(input.post_id);
+    forgetPosts([input.post_id]);
     return jsonResult({
       success: true,
       message: `Unpublished draft/schedule ${input.post_id} deleted from Social0. Published network posts are unaffected and cannot be deleted via this tool.`,
@@ -338,7 +366,6 @@ export async function handlePublishPost(input: PublishPostInput): Promise<CallTo
     });
 
     return jsonResult({
-      success: true,
       tracking_id: result.tracking_id,
       status: result.status,
       stream_url: result.stream_url,
@@ -426,7 +453,6 @@ export async function handlePublishNow(input: PublishNowInput): Promise<CallTool
     );
 
     return jsonResult({
-      success: true,
       post_id: result.post_id,
       tracking_id: result.tracking_id,
       status: result.status,
@@ -582,7 +608,11 @@ export const handleDisconnectAccount = (input: DisconnectAccountInput) =>
   );
 
 export const handleDeletePosts = (input: DeletePostsInput) =>
-  jsonCall("delete posts", () => postsApi.bulkDeletePosts(input.ids));
+  jsonCall("delete posts", async () => {
+    const result = await postsApi.bulkDeletePosts(input.ids);
+    if (Array.isArray(result.deleted)) forgetPosts(result.deleted);
+    return result;
+  });
 
 export const handleDuplicatePost = (input: PostActionInput) =>
   jsonCall(
@@ -595,12 +625,9 @@ export const handlePostAgain = (input: PostActionInput) =>
   jsonCall(
     "post again",
     () => postsApi.postAgain(input.post_id, input.idempotency_key),
-    (d: { tracking_id: string | null; warning?: string }) =>
+    (d: Awaited<ReturnType<typeof postsApi.postAgain>>) =>
       d.tracking_id
-        ? publishStartedMessage("Published as a new post.", {
-            tracking_id: d.tracking_id,
-            ...(d.warning ? { warning: d.warning } : {}),
-          }).message
+        ? publishStartedMessage("Published as a new post.", { ...d, tracking_id: d.tracking_id }).message
         : "New post created.",
   );
 

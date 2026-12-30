@@ -6,7 +6,7 @@ import {
   getRequestWorkspaceId,
 } from "../request-context.js";
 import type { ApiErrorBody } from "../types/index.js";
-import { logVerbose, parseRetryAfterMs, sleep } from "../utils/index.js";
+import { logVerbose, parseRetryAfterMs, sleep, truncate } from "../utils/index.js";
 
 export class Social0ApiError extends Error {
   readonly status: number;
@@ -57,6 +57,35 @@ export class Social0ApiError extends Error {
   }
 }
 
+/** Failures that happen before a request leaves, so it cannot have run. */
+const NOT_SENT_CODES = new Set([
+  "ECONNREFUSED",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "ENETUNREACH",
+  "EHOSTUNREACH",
+  "UND_ERR_CONNECT_TIMEOUT",
+]);
+
+/** fetch only says "fetch failed"; the reason is on `cause`. */
+function networkErrorReason(error: Error): { code: string | undefined; reason: string } {
+  const cause = error.cause as { code?: unknown; message?: unknown } | undefined;
+  const code = typeof cause?.code === "string" ? cause.code : undefined;
+  const detail = code ?? (typeof cause?.message === "string" ? cause.message : undefined);
+  return { code, reason: detail ? `${error.message}: ${detail}` : error.message };
+}
+
+/**
+ * What the model may do after a write whose answer never came. Without it a
+ * timed out publish or reply read as a plain failure, and was sent again.
+ */
+function unknownOutcomeNote(method: HttpMethod, idempotencyKey: string | undefined): string {
+  if (method === "GET") return "";
+  return idempotencyKey
+    ? " It may have gone through. To find out, call again with exactly the same arguments: that returns the first result and does not post twice."
+    : " It may have gone through. Check before you send it again.";
+}
+
 /** Longest `Details:` text handed to the model; the rest is cut. */
 const MAX_DETAILS_CHARS = 1500;
 
@@ -78,7 +107,7 @@ export function formatErrorDetails(body: ApiErrorBody | undefined): string | und
     return undefined;
   }
   if (!text || text === "{}") return undefined;
-  return text.length > MAX_DETAILS_CHARS ? `${text.slice(0, MAX_DETAILS_CHARS)}…` : text;
+  return truncate(text, MAX_DETAILS_CHARS);
 }
 
 /** Whole seconds to wait per a Retry-After header, or undefined when absent. */
@@ -329,8 +358,20 @@ export class Social0ApiClient {
         return JSON.parse(text) as T;
       } catch (error) {
         if (error instanceof Social0ApiError) throw error;
+        const outcome = unknownOutcomeNote(method, options.idempotencyKey);
         if (error instanceof Error && error.name === "AbortError") {
-          throw new Social0ApiError(`Request timed out: ${method} ${path}`, 408);
+          throw new Social0ApiError(`Request timed out: ${method} ${path}.${outcome}`, 408);
+        }
+        if (error instanceof SyntaxError) {
+          throw new Social0ApiError(`Social0 sent an answer that is not JSON: ${method} ${path}.${outcome}`, 502);
+        }
+        if (error instanceof TypeError) {
+          const { code, reason } = networkErrorReason(error);
+          throw new Error(
+            code && NOT_SENT_CODES.has(code)
+              ? `Could not reach Social0 (${reason}). Nothing was sent.`
+              : `Connection to Social0 lost (${reason}): ${method} ${path}.${outcome}`,
+          );
         }
         throw error;
       } finally {

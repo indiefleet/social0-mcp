@@ -108,7 +108,7 @@ describe("readMediaFromUrl", () => {
   });
 
   it("reads an upper-case or image/jpg mime_type", async () => {
-    replies.push(file(PNG, "application/octet-stream"));
+    replies.push(file(Buffer.from([0xff, 0xd8, 0xff, 0xe0]), "application/octet-stream"));
     const media = await readMediaFromUrl("https://cdn.example.com/blob", { mimeType: "image/JPG" });
     assert.equal(media.mimeType, "image/jpeg");
   });
@@ -137,7 +137,7 @@ describe("media helpers", () => {
   });
 
   it("refuses data that is not base64 instead of uploading garbage", () => {
-    for (const data of ["/home/user/photo.png is here!", "data:image/png;name=a.png;base64,iVBORw0KGgo=", "<binary>"]) {
+    for (const data of ["/home/user/photo.png is here!", "data:image/png,iVBORw0KGgo=", "<binary>"]) {
       assert.throws(() => readMediaFromBase64({ data, filename: "photo.png" }), /Invalid base64/, data);
     }
     const urlSafe = PNG.toString("base64url");

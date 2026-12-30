@@ -15,6 +15,21 @@ All notable changes to the Social0 MCP server are documented here.
 - `upload_media` refuses a `url` that returns a web page, and `data` that is not base64, instead of uploading it as media
 - A gateway's HTML error page is reported as its HTTP status
 - Verbose logs show only the path of an upload
+- Tools refuse arguments they do not take. They were dropped silently: `publish_now` with a `scheduled_at` posted at once, and `publish_post` with a new `content` published the old text
+- A retried publish whose job has since failed says so, instead of "Publishing started"
+- A retried `publish_post` or `schedule_post` with `platforms`, `media` or `platform_options` no longer fails on a post that already went out, and a failed or partly published post says how to retry it
+- When an answer is lost, the error says whether the call may have gone through and how to find out without posting twice
+- Deleting a draft or scheduled post and creating the same one again within 10 minutes makes a new post, instead of returning the deleted one
+- `create_draft` reports the draft even when reading it back fails
+- `list_inbox_comments` with `unanswered_only` no longer says there are none while older pages remain, and `since` / `until` apply whatever `range` says
+- `upload_media` reads the file type from its contents, so a WebP served as `photo.jpg` uploads, and a file that is no supported image or video is refused before uploading
+- Mastodon accounts can be named, filtered and suggested like the others
+- An API key with a line break inside is refused at start without being printed. An empty `SOCIAL0_API_URL` means the default, and `SOCIAL0_MAX_RETRIES=0` turns retries off
+- Replies show the warning when a message was sent without its attachment
+
+### Security
+
+- Comment and DM text loses invisible tag characters too, and no spelling of the closing tag ends the quoted block
 
 ## [0.6.2] - 2026-12-14
 

@@ -2,7 +2,7 @@ import { readFile, stat } from "node:fs/promises";
 import { basename } from "node:path";
 import { guessMimeType } from "./logger.js";
 
-export { guessMimeType, isUuid, sleep, formatToolError, logVerbose } from "./logger.js";
+export { guessMimeType, isUuid, sleep, formatToolError, logVerbose, truncate } from "./logger.js";
 
 const MAX_IMAGE_BYTES = 50 * 1024 * 1024;
 const MAX_VIDEO_BYTES = 500 * 1024 * 1024;
@@ -47,6 +47,55 @@ function assertSupportedMime(mimeType: string, label: string): void {
       `Unsupported type "${mimeType}" for ${label}. Supported: jpg, png, gif, webp, mp4, mov, webm`,
     );
   }
+}
+
+/**
+ * The type the bytes say, or null when they are none we accept. An MP4 and a
+ * MOV start alike, so a declared video type is kept for those.
+ */
+function sniffMediaType(buffer: Buffer, declared: string): string | null {
+  const ascii = (start: number, end: number) => buffer.toString("latin1", start, end);
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return "image/jpeg";
+  if (ascii(0, 4) === "\x89PNG") return "image/png";
+  if (ascii(0, 4) === "GIF8") return "image/gif";
+  if (ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP") return "image/webp";
+  if (ascii(0, 4) === "\x1a\x45\xdf\xa3") return "video/webm";
+  if (ascii(4, 8) === "ftyp") {
+    const brand = ascii(8, 12);
+    if (/^(hei|hev|mif|msf|avi)/.test(brand)) return null; // HEIC and AVIF photos
+    if (declared === "video/mp4" || declared === "video/quicktime") return declared;
+    return brand === "qt  " ? "video/quicktime" : "video/mp4";
+  }
+  return null;
+}
+
+const EXTENSIONS: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/gif": "gif",
+  "image/webp": "webp",
+  "video/mp4": "mp4",
+  "video/quicktime": "mov",
+  "video/webm": "webm",
+};
+
+/**
+ * Type and filename as the contents have them. The API compares the declared
+ * type with the bytes after the upload, so a CDN's WebP behind photo.jpg was
+ * uploaded and then refused with nothing the caller could change.
+ */
+function describeMedia(buffer: Buffer, declared: string, filename: string): { mimeType: string; filename: string } {
+  const mimeType = sniffMediaType(buffer, declared);
+  if (!mimeType) {
+    throw new Error(
+      `"${filename}" is not an image or video Social0 accepts, whatever its name or type says. Supported: jpg, png, gif, webp, mp4, mov, webm (HEIC and AVIF photos need converting first).`,
+    );
+  }
+  const name = basename(filename);
+  return {
+    mimeType,
+    filename: guessMimeType(name) === mimeType ? name : `${name.replace(/\.[^.]*$/, "") || "upload"}.${EXTENSIONS[mimeType]}`,
+  };
 }
 
 function assertSize(buffer: Buffer, mimeType: string): void {
@@ -210,11 +259,11 @@ export async function readLocalFile(filePath: string): Promise<ResolvedMediaFile
   }
 
   const buffer = await readFile(filePath);
-  assertSize(buffer, mimeType);
+  const media = describeMedia(buffer, mimeType, basename(filePath));
+  assertSize(buffer, media.mimeType);
   return {
     buffer,
-    filename: basename(filePath),
-    mimeType,
+    ...media,
     size: buffer.byteLength,
     source: "file_path",
   };
@@ -311,17 +360,11 @@ export async function readMediaFromUrl(
       throw new Error(`Download returned an empty file for ${url}`);
     }
 
-    const safeName =
-      filename.includes(".") && guessMimeType(filename)
-        ? filename
-        : mimeType.startsWith("video/")
-          ? "video.mp4"
-          : "image.png";
-
+    const media = describeMedia(buffer, mimeType, filename);
+    assertSize(buffer, media.mimeType);
     return {
       buffer,
-      filename: basename(safeName),
-      mimeType,
+      ...media,
       size: buffer.byteLength,
       source: "url",
     };
@@ -337,10 +380,10 @@ export function readMediaFromBase64(input: {
 }): ResolvedMediaFile {
   let raw = input.data.trim();
   let mimeFromDataUrl: string | undefined;
-  const dataUrl = /^data:([^;,]+)?(;base64)?,(.*)$/is.exec(raw);
+  const dataUrl = /^data:([^;,]+)?((?:;[^;,]*)*),(.*)$/is.exec(raw);
   if (dataUrl) {
     mimeFromDataUrl = normalizeMimeType(dataUrl[1]);
-    raw = dataUrl[3] ?? "";
+    raw = /;base64$/i.test(dataUrl[2] ?? "") ? (dataUrl[3] ?? "") : "(not base64)";
   }
 
   raw = raw.replace(/\s+/g, "");
@@ -366,19 +409,12 @@ export function readMediaFromBase64(input: {
     );
   }
   assertSupportedMime(mimeType, "data");
-  assertSize(buffer, mimeType);
-
-  const safeName =
-    filename.includes(".") && guessMimeType(filename)
-      ? filename
-      : mimeType.startsWith("video/")
-        ? "video.mp4"
-        : "image.png";
+  const media = describeMedia(buffer, mimeType, filename);
+  assertSize(buffer, media.mimeType);
 
   return {
     buffer,
-    filename: basename(safeName),
-    mimeType,
+    ...media,
     size: buffer.byteLength,
     source: "data",
   };

@@ -1,4 +1,4 @@
-import { idempotencyKeyFor } from "../lib/idempotency.js";
+import { idempotencyKeyFor, rememberPost } from "../lib/idempotency.js";
 import type { ListPostsResponse, PostDetail, PostSummary, ScheduleResult } from "../types/index.js";
 import { apiClient } from "./client.js";
 
@@ -55,9 +55,11 @@ export async function createPost(
   payload: CreatePostPayload,
   idempotencyKey?: string,
 ): Promise<{ id: string }> {
-  return apiClient.post<{ id: string }>("/posts", payload, {
+  const created = await apiClient.post<{ id: string }>("/posts", payload, {
     idempotencyKey: idempotencyKeyFor("create_draft", payload, idempotencyKey),
   });
+  rememberPost("create_draft", payload, created.id);
+  return created;
 }
 
 export async function updatePost(postId: string, payload: UpdatePostPayload): Promise<PostDetail> {
@@ -75,6 +77,12 @@ export async function listPosts(params: ListPostsParams = {}): Promise<ListPosts
 export async function getPost(postId: string): Promise<PostDetail> {
   return apiClient.get<PostDetail>(`/posts/${postId}`);
 }
+
+/**
+ * Set when the API answered a retry with the stored 202 of the first call and
+ * that call's publish job has since failed: nothing was sent again.
+ */
+export type ReplayedFailure = { job_status?: "failed" | "partial"; message?: string };
 
 /**
  * What a `publish_post` call changed on the post before publishing it
@@ -96,7 +104,7 @@ export async function publishPost(
   stream_url: string;
   /** Set when only some accounts could be queued; the rest are marked failed. */
   warning?: string;
-}> {
+} & ReplayedFailure> {
   // The publish request body is empty, so the API's body check cannot tell two
   // calls apart. Without the changes in the derived key, a retry that fixed
   // the post (other media, other accounts) inside the window got the first
@@ -127,7 +135,7 @@ export async function publishNow(
   stream_url: string;
   /** Set when only some accounts could be queued; the rest are marked failed. */
   warning?: string;
-}> {
+} & ReplayedFailure> {
   return apiClient.post("/posts/publish", payload, {
     idempotencyKey: idempotencyKeyFor("publish_now", payload, idempotencyKey),
   });
@@ -137,29 +145,33 @@ export async function scheduleContent(
   payload: CreatePostPayload & SchedulePostPayload,
   idempotencyKey?: string,
 ): Promise<ScheduleResult> {
-  return apiClient.post("/posts/schedule", payload, {
+  const scheduled = await apiClient.post<ScheduleResult>("/posts/schedule", payload, {
     idempotencyKey: idempotencyKeyFor("schedule_content", payload, idempotencyKey),
   });
+  rememberPost("schedule_content", payload, scheduled.post_id);
+  return scheduled;
 }
 
 export type { PostSummary };
 
 export async function bulkDeletePosts(
   ids: string[],
-): Promise<{ deleted: number; failed: { id: string; error: string }[] }> {
+): Promise<{ deleted: string[]; failed: { id: string; error: string }[] }> {
   return apiClient.post("/posts/bulk-delete", { ids });
 }
 
 export async function duplicatePost(postId: string, idempotencyKey?: string): Promise<{ id: string }> {
-  return apiClient.post(`/posts/${postId}/duplicate`, undefined, {
+  const copy = await apiClient.post<{ id: string }>(`/posts/${postId}/duplicate`, undefined, {
     idempotencyKey: idempotencyKeyFor("duplicate_post", { post_id: postId }, idempotencyKey),
   });
+  rememberPost("duplicate_post", { post_id: postId }, copy.id);
+  return copy;
 }
 
 export async function postAgain(
   postId: string,
   idempotencyKey?: string,
-): Promise<{ post_id: string; tracking_id: string | null; stream_url: string | null; warning?: string }> {
+): Promise<{ post_id: string; tracking_id: string | null; stream_url: string | null; warning?: string } & ReplayedFailure> {
   return apiClient.post(`/posts/${postId}/post-again`, undefined, {
     idempotencyKey: idempotencyKeyFor("post_again", { post_id: postId }, idempotencyKey),
   });

@@ -8,6 +8,7 @@ export const CONTENT_TYPES = [
     platforms: [
       "facebook",
       "bluesky",
+      "mastodon",
       "twitter_x",
       "linkedin",
       "threads",
@@ -19,6 +20,7 @@ export const CONTENT_TYPES = [
     platforms: [
       "facebook",
       "bluesky",
+      "mastodon",
       "twitter_x",
       "linkedin",
       "threads",
@@ -33,6 +35,7 @@ export const CONTENT_TYPES = [
     platforms: [
       "facebook",
       "bluesky",
+      "mastodon",
       "twitter_x",
       "linkedin",
       "threads",
