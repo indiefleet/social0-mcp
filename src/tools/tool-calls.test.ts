@@ -359,7 +359,11 @@ describe("what an agent reads after trouble", () => {
     const reply = await callTool("reply_to_comment", { comment_id: "c1", publication_id: POST, text: "hi" });
     assert.match(reply.text, /may have gone through\. Check before you send it again/);
     const post = await callTool("publish_now", { content: "gateway", platforms: ["linkedin"] });
-    assert.match(post.text, /exactly the same arguments/);
+    // The key itself: the built-in one lasts 10 minutes and does not survive a restart.
+    const key = calls.findLast((c) => c.method === "POST")!.headers["Idempotency-Key"]!;
+    assert.ok(post.text.includes(`idempotency_key="${key}"`), post.text);
+    await callTool("publish_now", { content: "gateway", platforms: ["linkedin"], idempotency_key: key });
+    assert.equal(calls.at(-1)!.headers["Idempotency-Key"], key);
     routes["POST /posts/publish"] = { status: 503, body: { error: { code: "unavailable", message: "Try later" } } };
     assert.doesNotMatch((await callTool("publish_now", { content: "down", platforms: ["linkedin"] })).text, /may have/);
   });
@@ -446,5 +450,31 @@ describe("analytics and comments", () => {
     const { text } = await callTool("list_inbox_comments", {});
     assert.match(text, /comment_id=spam/);
     assert.doesNotMatch(text, /comment_id=mine/);
+  });
+});
+
+describe("repeats", () => {
+  it("a call that forgot workspace_id does not release the key of the one that had it", async () => {
+    const keys: string[] = [];
+    routes["POST /posts/schedule"] = (c) => {
+      if (!c.url.searchParams.get("workspace_id")) return { status: 400, body: { error: { code: "validation_error", message: "accounts are invalid" } } };
+      keys.push(c.headers["Idempotency-Key"]!);
+      return { status: 201, body: { post_id: POST, scheduled_at: "x", status: "scheduled" } };
+    };
+    routes[`GET /posts/${POST}`] = (c) => (c.url.searchParams.get("workspace_id") ? { body: { id: POST } } : { status: 404, body: { error: { code: "not_found", message: "Post not found" } } });
+    const args = { content: "team post", platforms: [ACCOUNT], scheduled_at: "2027-01-05T09:00:00Z" };
+    await callTool("schedule_content", { ...args, workspace_id: WS });
+    await callTool("schedule_content", args);
+    await callTool("schedule_content", { ...args, workspace_id: WS });
+    assert.equal(keys.length, 2);
+    assert.equal(keys[0], keys[1]);
+  });
+
+  it("duplicate_post says when it returns the copy it already made", async () => {
+    const source = "9b2c1a7e-0000-4000-8000-0000000000d0";
+    routes[`POST /posts/${source}/duplicate`] = { status: 201, body: { id: POST } };
+    routes[`GET /posts/${POST}`] = { body: { id: POST } };
+    assert.match((await callTool("duplicate_post", { post_id: source })).text, /Draft copy created/);
+    assert.match((await callTool("duplicate_post", { post_id: source })).text, /nothing new was created/);
   });
 });

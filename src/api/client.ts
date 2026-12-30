@@ -82,7 +82,7 @@ function networkErrorReason(error: Error): { code: string | undefined; reason: s
 function unknownOutcomeNote(method: HttpMethod, idempotencyKey: string | undefined): string {
   if (method === "GET") return "";
   return idempotencyKey
-    ? " It may have gone through. To find out, call again with exactly the same arguments: that returns the first result and does not post twice."
+    ? ` It may have gone through. To find out, call again with the same arguments and idempotency_key=${JSON.stringify(idempotencyKey)}: for 24 hours that returns the first result and does not post twice.`
     : " It may have gone through. Check before you send it again.";
 }
 

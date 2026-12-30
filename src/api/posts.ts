@@ -175,13 +175,17 @@ export async function bulkDeletePosts(
   return apiClient.post("/posts/bulk-delete", { ids });
 }
 
-export async function duplicatePost(postId: string, idempotencyKey?: string): Promise<{ id: string }> {
+export async function duplicatePost(
+  postId: string,
+  idempotencyKey?: string,
+): Promise<{ id: string; /** The copy an earlier identical call made. */ repeated?: true }> {
   await releaseIfDeleted("duplicate_post", { post_id: postId }, idempotencyKey);
+  const earlier = idempotencyKey ? undefined : rememberedPost("duplicate_post", { post_id: postId });
   const copy = await apiClient.post<{ id: string }>(`/posts/${postId}/duplicate`, undefined, {
     idempotencyKey: idempotencyKeyFor("duplicate_post", { post_id: postId }, idempotencyKey),
   });
   rememberPost("duplicate_post", { post_id: postId }, copy.id);
-  return copy;
+  return earlier !== undefined && earlier === copy.id.toLowerCase() ? { ...copy, repeated: true } : copy;
 }
 
 export async function postAgain(

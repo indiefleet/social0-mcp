@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { getRequestWorkspaceId } from "../request-context.js";
 
 /**
  * How long a repeated tool call counts as a retry of the first one when the
@@ -41,8 +42,9 @@ function sentRequest(request: string, now: number): SentRequest {
   return fresh;
 }
 
+/** Per workspace: the same call without its workspace_id is another request, and must not look like a deleted post. */
 function requestDigest(tool: string, json: string): string {
-  return createHash("sha256").update(`${tool}\n${json}`).digest("hex");
+  return createHash("sha256").update(`${tool}\n${getRequestWorkspaceId() ?? ""}\n${json}`).digest("hex");
 }
 
 /** The post this same request made earlier, if this process knows one. */

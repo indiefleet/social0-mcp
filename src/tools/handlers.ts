@@ -628,7 +628,10 @@ export const handleDuplicatePost = (input: PostActionInput) =>
   jsonCall(
     "duplicate post",
     () => postsApi.duplicatePost(input.post_id, input.idempotency_key),
-    (d: { id: string }) => `Draft copy created (${d.id}). Edit it with update_draft, then publish_post or schedule_post.`,
+    (d: Awaited<ReturnType<typeof postsApi.duplicatePost>>) =>
+      d.repeated
+        ? `This repeats an earlier call: ${d.id} is the copy made then, and nothing new was created. For another copy, pass a new idempotency_key.`
+        : `Draft copy created (${d.id}). Edit it with update_draft, then publish_post or schedule_post.`,
   );
 
 export const handlePostAgain = (input: PostActionInput) =>
