@@ -388,6 +388,19 @@ export async function handlePublishPost(input: PublishPostInput): Promise<CallTo
       ...(input.platform_options !== undefined ? { platform_options: input.platform_options } : {}),
     });
 
+    // The API answers a repeated call with its first answer. If the post was scheduled in between,
+    // it goes out then, not now. A failed read says nothing about it.
+    const now = result.job_status ? undefined : await postsApi.getPost(input.post_id).catch(() => undefined);
+    if (now?.status === "scheduled") {
+      return textResult(
+        formatToolError(
+          "publish post",
+          `This repeats an earlier call, and the post was scheduled${now.scheduled_at ? ` for ${now.scheduled_at}` : ""} since. Nothing was published now. To publish it now, pass a new idempotency_key.`,
+        ),
+        true,
+      );
+    }
+
     return jsonResult({
       tracking_id: result.tracking_id,
       status: result.status,

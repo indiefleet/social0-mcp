@@ -31,6 +31,7 @@ All notable changes to the Social0 MCP server are documented here.
 - Replies show the warning when only part of a message was sent
 - `publish_post` with only some of a scheduled post's accounts is refused with the right steps: it cancelled the other accounts
 - Creating or scheduling the same post again after it was moved or rewritten makes a new one, and a repeated `schedule_content`, `duplicate_post` or `post_again` says when it returns the earlier result
+- A repeated `publish_post` on a post that was scheduled in between says that nothing was published now
 - After a 502 or 504 the error says the call may have gone through and names the `idempotency_key` for a safe second try
 - When `schedule_post` or `publish_post` fails after changing the post, the error says what was changed
 - An upload of more than about 7 MB as `data` no longer stops the server: files up to 20 MB work

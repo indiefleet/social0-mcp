@@ -579,3 +579,15 @@ it("delete_webhook does not claim to delete one that is not there", async () => 
   routes[`GET /webhooks/${POST}`] = { body: { id: POST } };
   assert.match((await callTool("delete_webhook", { webhook_id: POST })).text, /Webhook deleted/);
 });
+
+it("publish_post does not say it started when the post is only scheduled", async () => {
+  routes[`POST /posts/${POST}/publish`] = { status: 202, body: { tracking_id: POST, status: "queued", stream_url: "x" } };
+  routes[`GET /posts/${POST}`] = { body: { id: POST, status: "scheduled", scheduled_at: "2027-02-01T09:00:00Z" } };
+  const r = await callTool("publish_post", { post_id: POST });
+  assert.equal(r.isError, true);
+  assert.match(r.text, /scheduled for 2027-02-01.*Nothing was published now/);
+  for (const now of [{ body: { id: POST, status: "publishing" } }, { status: 500 }]) {
+    routes[`GET /posts/${POST}`] = now;
+    assert.match((await callTool("publish_post", { post_id: POST })).text, /Publishing started/);
+  }
+});
