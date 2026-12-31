@@ -591,3 +591,14 @@ it("publish_post does not say it started when the post is only scheduled", async
     assert.match((await callTool("publish_post", { post_id: POST })).text, /Publishing started/);
   }
 });
+
+it("update_draft names the accounts that keep their own text or media", async () => {
+  const platforms = [{ connected_account_id: ACCOUNT, platform: "linkedin" }, { connected_account_id: MASTODON, platform: "mastodon" }];
+  routes[`PATCH /posts/${POST}`] = { body: { id: POST, content: "at 8pm", platforms, metadata: { accountCaptions: { [ACCOUNT]: "at 7pm" }, accountMedia: { [MASTODON]: ["m9"] } } } };
+  const r = await callTool("update_draft", { post_id: POST, content: "at 8pm" });
+  assert.match(r.text, /linkedin publishes its own text: .*at 7pm/);
+  assert.doesNotMatch(r.text, /own media/);
+  assert.match((await callTool("update_draft", { post_id: POST, media: [WS] })).text, /mastodon publishes its own media/);
+  routes[`PATCH /posts/${POST}`] = { body: { id: POST, content: "at 8pm", platforms, metadata: null } };
+  assert.doesNotMatch((await callTool("update_draft", { post_id: POST, content: "at 8pm" })).text, /warning/);
+});

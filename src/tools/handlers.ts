@@ -29,7 +29,7 @@ import type {
   UpdatePostInput,
   UploadMediaInput,
 } from "../schemas/tools.js";
-import type { Platform } from "../types/index.js";
+import type { Platform, PostDetail } from "../types/index.js";
 import { formatAccountsList, formatPostSummary, resolveAccountIds } from "../utils/accounts.js";
 import { getRequestWorkspaceId } from "../request-context.js";
 import { formatToolError, isUuid, resolveUploadMediaInput } from "../utils/index.js";
@@ -262,6 +262,31 @@ export async function handleCreatePost(input: CreatePostInput): Promise<CallTool
   }
 }
 
+/**
+ * An account can have its own text or media on a post (platform_options, or the dashboard's
+ * per-network editor). It publishes that, whatever the post's own text now says.
+ */
+function ownVersionsWarning(post: PostDetail, sent: { content?: string | undefined; media?: string[] | undefined }): string | undefined {
+  const captions = (post.metadata?.accountCaptions ?? {}) as Record<string, unknown>;
+  const media = (post.metadata?.accountMedia ?? {}) as Record<string, unknown>;
+  const targets = (post.platforms ?? []).filter((p) => p.connected_account_id);
+  const own = [
+    ...(sent.content === undefined
+      ? []
+      : targets
+          .filter((p) => typeof captions[p.connected_account_id] === "string" && String(captions[p.connected_account_id]).trim() !== sent.content!.trim())
+          .map((p) => `${p.platform} publishes its own text: ${JSON.stringify(captions[p.connected_account_id])}`)),
+    ...(sent.media === undefined
+      ? []
+      : targets
+          .filter((p) => Array.isArray(media[p.connected_account_id]) && JSON.stringify(media[p.connected_account_id]) !== JSON.stringify(sent.media))
+          .map((p) => `${p.platform} publishes its own media`)),
+  ];
+  return own.length > 0
+    ? `Not every account gets this change. ${own.join(". ")}. To change that too, call update_draft with platform_options.<platform>.content or .media.`
+    : undefined;
+}
+
 export async function handleUpdatePost(input: UpdatePostInput): Promise<CallToolResult> {
   try {
     const payload: Parameters<typeof postsApi.updatePost>[1] = {};
@@ -289,7 +314,8 @@ export async function handleUpdatePost(input: UpdatePostInput): Promise<CallTool
     }
 
     const post = await postsApi.updatePost(input.post_id, payload);
-    return jsonResult({ success: true, post });
+    const warning = ownVersionsWarning(post, input);
+    return jsonResult({ success: true, post, ...(warning ? { warning } : {}) });
   } catch (error) {
     return handleApiError("update draft", error);
   }
