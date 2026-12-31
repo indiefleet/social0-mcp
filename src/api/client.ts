@@ -6,7 +6,7 @@ import {
   getRequestWorkspaceId,
 } from "../request-context.js";
 import type { ApiErrorBody } from "../types/index.js";
-import { logVerbose, parseRetryAfterMs, sleep } from "../utils/index.js";
+import { logVerbose, parseRetryAfterMs, sleep, truncate } from "../utils/index.js";
 
 export class Social0ApiError extends Error {
   readonly status: number;
@@ -41,10 +41,10 @@ export class Social0ApiError extends Error {
           : "Wait about a minute before retrying.";
       return `Rate limited by Social0 (${this.message}). ${wait} Publishing has an hourly budget shared with the dashboard, and live analytics and inbox reads a per-minute one; do not retry in a loop.`;
     }
-    if (this.status === 403 && getRequestWorkspaceId()) {
-      const details = typeof this.body?.error === "object" ? this.body.error.details : undefined;
-      const needed = details?.required_permission ? ` (needs ${details.required_permission})` : "";
-      return `${this.message}${needed} This workspace role cannot do this action; tell the user, or check list_workspaces for the permissions they have there.`;
+    // Only a refused role names a permission: a lapsed plan, a missing grant or a storage error is a 403 too.
+    const permission = typeof this.body?.error === "object" ? this.body.error.details?.required_permission : undefined;
+    if (this.status === 403 && permission && getRequestWorkspaceId()) {
+      return `${this.message} (needs ${permission}) This workspace role cannot do this action; tell the user, or check list_workspaces for the permissions they have there.`;
     }
     if (this.code === "idempotency_conflict") {
       return `${this.message} The first attempt of this exact call is still running. Wait a few seconds, then call again with the same arguments to get its result. Do not change the arguments to get past this: a changed call is a new post.`;
@@ -55,6 +55,35 @@ export class Social0ApiError extends Error {
     const details = formatErrorDetails(this.body);
     return details ? `${this.message}\nDetails: ${details}` : this.message;
   }
+}
+
+/** Failures that happen before a request leaves, so it cannot have run. */
+const NOT_SENT_CODES = new Set([
+  "ECONNREFUSED",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "ENETUNREACH",
+  "EHOSTUNREACH",
+  "UND_ERR_CONNECT_TIMEOUT",
+]);
+
+/** fetch only says "fetch failed"; the reason is on `cause`. */
+function networkErrorReason(error: Error): { code: string | undefined; reason: string } {
+  const cause = error.cause as { code?: unknown; message?: unknown } | undefined;
+  const code = typeof cause?.code === "string" ? cause.code : undefined;
+  const detail = code ?? (typeof cause?.message === "string" ? cause.message : undefined);
+  return { code, reason: detail ? `${error.message}: ${detail}` : error.message };
+}
+
+/**
+ * What the model may do after a write whose answer never came. Without it a
+ * timed out publish or reply read as a plain failure, and was sent again.
+ */
+function unknownOutcomeNote(method: HttpMethod, idempotencyKey: string | undefined): string {
+  if (method === "GET") return "";
+  return idempotencyKey
+    ? ` It may have gone through. To find out, call again with the same arguments and idempotency_key=${JSON.stringify(idempotencyKey)}: for 24 hours that returns the first result and does not post twice.`
+    : " It may have gone through. Check before you send it again.";
 }
 
 /** Longest `Details:` text handed to the model; the rest is cut. */
@@ -78,7 +107,7 @@ export function formatErrorDetails(body: ApiErrorBody | undefined): string | und
     return undefined;
   }
   if (!text || text === "{}") return undefined;
-  return text.length > MAX_DETAILS_CHARS ? `${text.slice(0, MAX_DETAILS_CHARS)}…` : text;
+  return truncate(text, MAX_DETAILS_CHARS);
 }
 
 /** Whole seconds to wait per a Retry-After header, or undefined when absent. */
@@ -307,8 +336,11 @@ export class Social0ApiClient {
 
         if (!response.ok) {
           const body = await parseJsonSafe(response);
+          // A failing server or gateway may have done it first. A 503 in JSON says nothing went out.
+          const unsure = response.status >= 500 && response.status !== 501 && !(response.status === 503 && typeof body?.error === "object");
+          const message = errorMessage(body, response.status);
           throw new Social0ApiError(
-            errorMessage(body, response.status),
+            unsure ? `${message.replace(/\.$/, "")}.${unknownOutcomeNote(method, options.idempotencyKey)}` : message,
             response.status,
             body,
             response.status === 429
@@ -329,8 +361,20 @@ export class Social0ApiClient {
         return JSON.parse(text) as T;
       } catch (error) {
         if (error instanceof Social0ApiError) throw error;
+        const outcome = unknownOutcomeNote(method, options.idempotencyKey);
         if (error instanceof Error && error.name === "AbortError") {
-          throw new Social0ApiError(`Request timed out: ${method} ${path}`, 408);
+          throw new Social0ApiError(`Request timed out: ${method} ${path}.${outcome}`, 408);
+        }
+        if (error instanceof SyntaxError) {
+          throw new Social0ApiError(`Social0 sent an answer that is not JSON: ${method} ${path}.${outcome}`, 502);
+        }
+        if (error instanceof TypeError) {
+          const { code, reason } = networkErrorReason(error);
+          throw new Error(
+            code && NOT_SENT_CODES.has(code)
+              ? `Could not reach Social0 (${reason}). Nothing was sent.`
+              : `Connection to Social0 lost (${reason}): ${method} ${path}.${outcome}`,
+          );
         }
         throw error;
       } finally {

@@ -1,8 +1,9 @@
+import dns from "node:dns/promises";
 import { readFile, stat } from "node:fs/promises";
 import { basename } from "node:path";
 import { guessMimeType } from "./logger.js";
 
-export { guessMimeType, isUuid, sleep, formatToolError, logVerbose } from "./logger.js";
+export { guessMimeType, isUuid, sleep, formatToolError, logVerbose, truncate } from "./logger.js";
 
 const MAX_IMAGE_BYTES = 50 * 1024 * 1024;
 const MAX_VIDEO_BYTES = 500 * 1024 * 1024;
@@ -49,6 +50,55 @@ function assertSupportedMime(mimeType: string, label: string): void {
   }
 }
 
+/**
+ * The type the bytes say, or null when they are none we accept. An MP4 and a
+ * MOV start alike, so a declared video type is kept for those.
+ */
+function sniffMediaType(buffer: Buffer, declared: string): string | null {
+  const ascii = (start: number, end: number) => buffer.toString("latin1", start, end);
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return "image/jpeg";
+  if (ascii(0, 4) === "\x89PNG") return "image/png";
+  if (ascii(0, 4) === "GIF8") return "image/gif";
+  if (ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP") return "image/webp";
+  if (ascii(0, 4) === "\x1a\x45\xdf\xa3") return "video/webm";
+  if (ascii(4, 8) === "ftyp") {
+    const brand = ascii(8, 12);
+    if (/^(hei|hev|mif|msf|avi)/.test(brand)) return null; // HEIC and AVIF photos
+    if (declared === "video/mp4" || declared === "video/quicktime") return declared;
+    return brand === "qt  " ? "video/quicktime" : "video/mp4";
+  }
+  return null;
+}
+
+const EXTENSIONS: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/gif": "gif",
+  "image/webp": "webp",
+  "video/mp4": "mp4",
+  "video/quicktime": "mov",
+  "video/webm": "webm",
+};
+
+/**
+ * Type and filename as the contents have them. The API compares the declared
+ * type with the bytes after the upload, so a CDN's WebP behind photo.jpg was
+ * uploaded and then refused with nothing the caller could change.
+ */
+function describeMedia(buffer: Buffer, declared: string, filename: string): { mimeType: string; filename: string } {
+  const mimeType = sniffMediaType(buffer, declared);
+  if (!mimeType) {
+    throw new Error(
+      `"${filename}" is not an image or video Social0 accepts, whatever its name or type says. Supported: jpg, png, gif, webp, mp4, mov, webm (HEIC and AVIF photos need converting first).`,
+    );
+  }
+  const name = basename(filename);
+  return {
+    mimeType,
+    filename: guessMimeType(name) === mimeType ? name : `${name.replace(/\.[^.]*$/, "") || "upload"}.${EXTENSIONS[mimeType]}`,
+  };
+}
+
 function assertSize(buffer: Buffer, mimeType: string): void {
   const max = maxBytesForMime(mimeType);
   if (buffer.byteLength > max) {
@@ -85,13 +135,14 @@ function isBlockedIpv4(host: string): boolean {
 
 /**
  * IPv6 literal (brackets removed) that is unspecified, loopback, unique-local,
- * link-local, or an IPv4-mapped address of a blocked IPv4 host. URL parsing
+ * link-local, site-local, or an IPv4-mapped, IPv4-compatible or NAT64 address
+ * of a blocked IPv4 host. URL parsing
  * normalizes `[::ffff:127.0.0.1]` to `[::ffff:7f00:1]`, so both forms are read.
  */
 function isBlockedIpv6(host: string): boolean {
   if (!host.includes(":")) return false;
   if (host === "::" || host === "::1") return true;
-  const mapped = /^::ffff:(.+)$/.exec(host);
+  const mapped = /^(?:::ffff:|64:ff9b::|::)([0-9a-f]{1,4}:[0-9a-f]{1,4}|[\d.]+)$/.exec(host) ?? /^::ffff:(.+)$/.exec(host);
   if (mapped?.[1]) {
     const tail = mapped[1];
     if (tail.includes(".")) return isBlockedIpv4(tail);
@@ -105,7 +156,7 @@ function isBlockedIpv6(host: string): boolean {
   }
   const first = host.split(":")[0] ?? "";
   if (/^f[cd][0-9a-f]{0,2}$/.test(first) && first.length === 4) return true; // fc00::/7
-  if (/^fe[89ab][0-9a-f]$/.test(first)) return true; // fe80::/10
+  if (/^fe[89a-f][0-9a-f]$/.test(first)) return true; // fe80::/10, fec0::/10
   return false;
 }
 
@@ -132,6 +183,17 @@ function assertFetchableUrl(url: URL): void {
 }
 
 /**
+ * A public name can point at a private address. A name that does not resolve
+ * here is left to fetch, which may go through a proxy that can.
+ */
+async function assertPublicAddress(url: URL): Promise<void> {
+  const addresses = await dns.lookup(url.hostname.replace(/^\[|\]$/g, ""), { all: true }).catch(() => []);
+  if (addresses.some(({ address }) => isBlockedHostname(address))) {
+    throw new MediaUrlError("URL host is not allowed (it resolves to a private network address).");
+  }
+}
+
+/**
  * GET a media URL, following redirects by hand so every hop's host is checked:
  * with `redirect: "follow"` a public URL could bounce the server to a private
  * address (cloud metadata, the user's LAN) and the bytes would be uploaded and
@@ -144,6 +206,7 @@ async function fetchPublicUrl(
   let current = start;
   for (let hop = 0; ; hop += 1) {
     assertFetchableUrl(current);
+    await assertPublicAddress(current);
     const response = await fetch(current, {
       method: "GET",
       redirect: "manual",
@@ -210,11 +273,11 @@ export async function readLocalFile(filePath: string): Promise<ResolvedMediaFile
   }
 
   const buffer = await readFile(filePath);
-  assertSize(buffer, mimeType);
+  const media = describeMedia(buffer, mimeType, basename(filePath));
+  assertSize(buffer, media.mimeType);
   return {
     buffer,
-    filename: basename(filePath),
-    mimeType,
+    ...media,
     size: buffer.byteLength,
     source: "file_path",
   };
@@ -311,17 +374,11 @@ export async function readMediaFromUrl(
       throw new Error(`Download returned an empty file for ${url}`);
     }
 
-    const safeName =
-      filename.includes(".") && guessMimeType(filename)
-        ? filename
-        : mimeType.startsWith("video/")
-          ? "video.mp4"
-          : "image.png";
-
+    const media = describeMedia(buffer, mimeType, filename);
+    assertSize(buffer, media.mimeType);
     return {
       buffer,
-      filename: basename(safeName),
-      mimeType,
+      ...media,
       size: buffer.byteLength,
       source: "url",
     };
@@ -337,10 +394,10 @@ export function readMediaFromBase64(input: {
 }): ResolvedMediaFile {
   let raw = input.data.trim();
   let mimeFromDataUrl: string | undefined;
-  const dataUrl = /^data:([^;,]+)?(;base64)?,(.*)$/is.exec(raw);
+  const dataUrl = /^data:([^;,]+)?((?:;[^;,]*)*),(.*)$/is.exec(raw);
   if (dataUrl) {
     mimeFromDataUrl = normalizeMimeType(dataUrl[1]);
-    raw = dataUrl[3] ?? "";
+    raw = /;base64$/i.test(dataUrl[2] ?? "") ? (dataUrl[3] ?? "") : "(not base64)";
   }
 
   raw = raw.replace(/\s+/g, "");
@@ -366,19 +423,12 @@ export function readMediaFromBase64(input: {
     );
   }
   assertSupportedMime(mimeType, "data");
-  assertSize(buffer, mimeType);
-
-  const safeName =
-    filename.includes(".") && guessMimeType(filename)
-      ? filename
-      : mimeType.startsWith("video/")
-        ? "video.mp4"
-        : "image.png";
+  const media = describeMedia(buffer, mimeType, filename);
+  assertSize(buffer, media.mimeType);
 
   return {
     buffer,
-    filename: basename(safeName),
-    mimeType,
+    ...media,
     size: buffer.byteLength,
     source: "data",
   };

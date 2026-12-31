@@ -8,6 +8,7 @@ export const SUPPORTED_PLATFORMS = [
   "twitter_x",
   "threads",
   "bluesky",
+  "mastodon",
 ] as const;
 
 export type Platform = (typeof SUPPORTED_PLATFORMS)[number];
@@ -355,4 +356,6 @@ export interface InboxMutationResult {
   ok: boolean;
   reply_id?: string;
   message_id?: string;
+  /** Sent, but not entirely as asked. */
+  warning?: string;
 }

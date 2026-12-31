@@ -10,7 +10,7 @@ Guidance for AI agents (and humans) using this MCP server.
 
 - **Package:** `@social0/mcp` (local stdio process; unscoped `social0-mcp` is a deprecated alias)
 - **Auth:** `SOCIAL0_API_KEY` → `Authorization: Bearer …` on `https://api.social0.app/v1`
-- **Not included:** OAuth / connecting social accounts (user does that in the dashboard)
+- **Connecting social accounts:** `connect_account` returns a link the user opens and approves; X, Bluesky and Mastodon connect in the dashboard
 - **Sibling tool:** CLI package [`social0`](https://www.npmjs.com/package/social0), preferred for terminals, Cursor agents, and CI
 
 ## Setup checklist
@@ -107,6 +107,8 @@ Includes per-platform publication rows and URLs when available.
 
 Returns `tracking_id`. **Always poll** `get_publish_status` for multi-platform or video posts.
 
+`content` is not accepted: change the text with `update_draft` first. On a `failed` or `partial` post, pass only `post_id` (and a new `idempotency_key`): it is sent again to the accounts that failed only, and its accounts, media and options can no longer change.
+
 ---
 
 ### `schedule_post`
@@ -187,7 +189,7 @@ Response highlights:
 
 Phases you will see: `platform_queued`, `platform_uploading`, `platform_success`, `platform_failed`.
 
-Poll every 2–5s for video / multi-platform jobs.
+Poll after 5 seconds, then every 15 to 30: every check counts against the hourly request limit that publishing uses too.
 
 ---
 
@@ -315,9 +317,15 @@ before calling.
 
 ---
 
+## Arguments and lost answers
+
+- A tool refuses arguments it does not take, and says which ones it does. Nothing is sent. For example `publish_now` refuses `scheduled_at`: use `schedule_content`.
+- When an answer is lost (timeout, dropped connection), the error says whether the call may have gone through. For create and publish tools, call again with exactly the same arguments: you get the first result, not a second post. For replies, look before you send again.
+- `success: false` with `job_status` means this repeats a call whose publish has since failed. Nothing was sent again.
+
 ## Platform names
 
-Canonical: `linkedin`, `facebook`, `instagram`, `youtube`, `pinterest`, `tiktok`, `twitter_x`, `threads`, `bluesky`.
+Canonical: `linkedin`, `facebook`, `instagram`, `youtube`, `pinterest`, `tiktok`, `twitter_x`, `threads`, `bluesky`, `mastodon`.
 
 Aliases: `x`/`twitter` → `twitter_x`; `ig` → `instagram`; `fb` → `facebook`; `yt` → `youtube`; `li` → `linkedin`; `bsky` → `bluesky`; `pin` → `pinterest`.
 
@@ -332,7 +340,7 @@ Aliases: `x`/`twitter` → `twitter_x`; `ig` → `instagram`; `fb` → `facebook
 3. After any publish, return `tracking_id` and poll until terminal (or tell the user how to check).  
 4. On `partial`, summarize which platforms failed and why.  
 5. Never invent account UUIDs or tracking IDs.  
-6. Never claim MCP can connect Instagram/Facebook/etc.: send users to the dashboard.  
+6. To connect an account, give the user the link from `connect_account` to open and approve; X, Bluesky and Mastodon connect in the dashboard.  
 7. For media from remote AI hosts, use `upload_media` with `url` or `data` (base64), never a sandbox filesystem path. `file_path` only works for files on the MCP server machine.  
 8. Schedule times: confirm timezone. Send UTC (`…Z`), an explicit offset, or a local time plus `timezone` (IANA name, or `default` for the user's Social0 timezone).  
 9. `delete_draft` only removes unpublished Social0 drafts/schedules, it does not delete live posts on networks.  
@@ -358,7 +366,7 @@ Common:
 
 ## Out of scope
 
-- Connecting or refreshing OAuth in-app  
+- Approving an account connection for the user: they open the link themselves  
 - Social listening beyond Social0's own posts: analytics and inbox cover posts
   published through Social0, plus DMs on the connected account  
 - Comments on networks without a usable comments API (TikTok, Pinterest) and DMs

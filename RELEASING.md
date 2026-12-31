@@ -24,3 +24,11 @@ registry only when `server.json` is published there after the npm release.
    The registry checks that the npm version exists and that its
    `package.json` `mcpName` equals `server.json` `name`, so publish to npm
    first.
+
+## The `social0-mcp` alias
+
+`alias/social0-mcp` is a separate npm package for people who still run
+`npx social0-mcp`. It installs the newest `@social0/mcp` below 1.0, so it does
+not need a release each time. The published 0.5.0 pins `@social0/mcp` 0.5.0:
+publish the alias once (`cd alias/social0-mcp && npm publish`) to move those
+users on.

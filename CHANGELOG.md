@@ -15,6 +15,35 @@ All notable changes to the Social0 MCP server are documented here.
 - `upload_media` refuses a `url` that returns a web page, and `data` that is not base64, instead of uploading it as media
 - A gateway's HTML error page is reported as its HTTP status
 - Verbose logs show only the path of an upload
+- Tools refuse arguments they do not take. They were dropped silently: `publish_now` with a `scheduled_at` posted at once, and `publish_post` with a new `content` published the old text
+- A retried publish whose job has since failed says so, instead of "Publishing started"
+- A retried `publish_post` or `schedule_post` with `platforms`, `media` or `platform_options` no longer fails on a post that already went out, and a failed or partly published post says how to retry it
+- When an answer is lost, the error says whether the call may have gone through and how to find out without posting twice
+- Deleting a draft or scheduled post and creating the same one again within 10 minutes makes a new post, instead of returning the deleted one
+- `create_draft` reports the draft even when reading it back fails
+- `list_inbox_comments` with `unanswered_only` no longer says there are none while older pages remain, and `since` / `until` apply whatever `range` says
+- `upload_media` reads the file type from its contents, so a WebP served as `photo.jpg` uploads, and a file that is no supported image or video is refused before uploading
+- `resources/templates/list` is answered, and an unknown resource returns the MCP "not found" code
+- The `social0-mcp` alias installs the current `@social0/mcp` instead of 0.5.0
+- An account whose login expired is reported as such, not as "not connected", and links to the connections page are right on a self-hosted instance
+- Mastodon accounts can be named, filtered and suggested like the others
+- An API key with a line break inside is refused at start without being printed. An empty `SOCIAL0_API_URL` means the default, and `SOCIAL0_MAX_RETRIES=0` turns retries off
+- Replies show the warning when only part of a message was sent
+- `publish_post` with only some of a scheduled post's accounts is refused with the right steps: it cancelled the other accounts
+- Creating or scheduling the same post again after it was moved or rewritten makes a new one, and a repeated `schedule_content`, `duplicate_post` or `post_again` says when it returns the earlier result
+- A repeated `publish_post` on a post that was scheduled in between says that nothing was published now
+- `update_draft` names the accounts that keep a text or media of their own
+- After a 502 or 504 the error says the call may have gone through and names the `idempotency_key` for a safe second try
+- When `schedule_post` or `publish_post` fails after changing the post, the error says what was changed
+- An upload of more than about 7 MB as `data` no longer stops the server: files up to 20 MB work
+- `get_analytics` says which publications are missing from the totals, `until` with a bare date includes that day, and an unusable range is refused
+- `list_inbox_comments` shows the `comment_id` of each reply
+- A 403 in a workspace is blamed on the role only when the role was refused, and `delete_webhook` fails for a webhook that does not exist
+
+### Security
+
+- `upload_media` refuses a `url` whose host name resolves to a private address
+- Comment and DM text loses invisible tag characters too, and no spelling of the closing tag ends the quoted block
 
 ## [0.6.2] - 2026-12-14
 

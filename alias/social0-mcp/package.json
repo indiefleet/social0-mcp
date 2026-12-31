@@ -1,6 +1,6 @@
 {
   "name": "social0-mcp",
-  "version": "0.5.0",
+  "version": "0.6.2",
   "description": "Deprecated alias for @social0/mcp \u2014 prefer `npx -y @social0/mcp`",
   "type": "module",
   "bin": {
@@ -29,7 +29,7 @@
     "url": "https://github.com/indiefleet/social0-mcp/issues"
   },
   "dependencies": {
-    "@social0/mcp": "0.5.0"
+    "@social0/mcp": ">=0.6.2 <1"
   },
   "deprecated": "Package renamed to @social0/mcp. Use: npx -y @social0/mcp"
 }

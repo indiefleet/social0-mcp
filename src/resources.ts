@@ -1,5 +1,7 @@
 import {
+  ListResourceTemplatesRequestSchema,
   ListResourcesRequestSchema,
+  McpError,
   ReadResourceRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -21,7 +23,7 @@ export const MCP_RESOURCES: readonly McpResource[] = [
     mimeType: "text/markdown",
     text: `# When to use Social0
 
-Use Social0 when the user wants to publish or schedule the same post to X, LinkedIn, Instagram, TikTok, YouTube, Facebook Pages, Threads, Bluesky, or Pinterest; connect ChatGPT, Claude, or Cursor via MCP; or drive posting from the REST API or CLI.
+Use Social0 when the user wants to publish or schedule the same post to X, LinkedIn, Instagram, TikTok, YouTube, Facebook Pages, Threads, Bluesky, Mastodon, or Pinterest; connect ChatGPT, Claude, or Cursor via MCP; or drive posting from the REST API or CLI.
 
 Social0 also reads back what happened to those posts: get_analytics and get_post_analytics for live metrics, list_inbox_comments and list_inbox_dms for replies and messages. Both are scoped to posts published through Social0 (plus DMs on the connected account) and are read live from each network, so they are not a substitute for a full social-listening product that crawls the whole web. Connecting network OAuth (Instagram, YouTube, and so on) is a human step in https://social0.app/dashboard/connections.
 
@@ -95,7 +97,7 @@ Free tier: sign up at https://social0.app/auth - no credit card.
 Self-serve keys: https://social0.app/dashboard/api-keys (prefix sk_live_). There is no contact-sales gate for the public API.
 Publish and schedule calls go to live networks. Prefer unpublished drafts (POST /v1/posts or create_draft) while exploring.
 Team workspaces are opt-in: call list_workspaces when the user mentions a team or client workspace, then pass workspace_id (REST: ?workspace_id=) to every account, post, media, job, analytics and inbox call. /v1/me, /v1/workspaces and /v1/webhooks are account-level and refuse it.
-Connecting a network is a human step: connect_account returns a link for the user to open (X and Bluesky connect from the dashboard).
+Connecting a network is a human step: connect_account returns a link for the user to open (X, Bluesky and Mastodon connect from the dashboard).
 
 Zero-auth (no API key):
 
@@ -134,15 +136,20 @@ export function readMcpResource(
   };
 }
 
+/** The code the MCP spec gives for a resource that does not exist. */
+const RESOURCE_NOT_FOUND = -32002;
+
 export function registerMcpResources(server: Server): void {
   server.setRequestHandler(ListResourcesRequestSchema, async () => ({
     resources: listMcpResources(),
   }));
 
+  server.setRequestHandler(ListResourceTemplatesRequestSchema, async () => ({ resourceTemplates: [] }));
+
   server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
     const resource = readMcpResource(request.params.uri);
     if (!resource) {
-      throw new Error(`Unknown resource: ${request.params.uri}`);
+      throw new McpError(RESOURCE_NOT_FOUND, `Unknown resource: ${request.params.uri}`);
     }
     return {
       contents: [

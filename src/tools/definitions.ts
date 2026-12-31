@@ -11,6 +11,7 @@ const platformEnum = [
   "twitter_x",
   "threads",
   "bluesky",
+  "mastodon",
 ] as const;
 
 const postStatusEnum = [
@@ -275,7 +276,7 @@ const RAW_TOOL_DEFINITIONS: Tool[] = [
         platforms: {
           type: "array",
           items: { type: "string" },
-          description: "Optional subset of platforms/account IDs to publish to",
+          description: "Platforms or account IDs that replace the post's own accounts. Leave out to publish to all of them.",
         },
         media: {
           type: "array",
@@ -302,7 +303,7 @@ const RAW_TOOL_DEFINITIONS: Tool[] = [
         platforms: {
           type: "array",
           items: { type: "string" },
-          description: "Optional subset of platforms/account IDs",
+          description: "Platforms or account IDs that replace the post's own accounts. Leave out to keep them.",
         },
         media: {
           type: "array",
@@ -336,7 +337,7 @@ const RAW_TOOL_DEFINITIONS: Tool[] = [
         data: {
           type: "string",
           description:
-            "Base64 file bytes or a data: URL (data:image/png;base64,...).",
+            "Base64 file bytes or a data: URL (data:image/png;base64,...). For files up to 20 MB; use url or file_path for larger ones.",
         },
         filename: {
           type: "string",
@@ -443,7 +444,7 @@ const RAW_TOOL_DEFINITIONS: Tool[] = [
   {
     name: "get_analytics",
     description:
-      "Live performance metrics for posts published through Social0 in a date window: totals, per-platform breakdown, daily series, and top posts. Metrics are read from each network at call time. Use when the user asks how their posts are doing, which platform performs best, or for engagement/views numbers. Example: 'How did my posts do last month?'",
+      "Live performance metrics for posts published through Social0 in a date window: totals, per-platform breakdown, and top posts. Metrics are read from each network at call time. Use when the user asks how their posts are doing, which platform performs best, or for engagement/views numbers. Example: 'How did my posts do last month?'",
     inputSchema: {
       type: "object",
       properties: {
@@ -453,8 +454,8 @@ const RAW_TOOL_DEFINITIONS: Tool[] = [
           default: "7d",
           description: "Lookback window. Use custom with since/until.",
         },
-        since: { type: "string", description: "ISO 8601 start (range=custom)" },
-        until: { type: "string", description: "ISO 8601 end (range=custom)" },
+        since: { type: "string", description: "ISO 8601 start (range=custom). A bare date is the start of that day, UTC." },
+        until: { type: "string", description: "ISO 8601 end (range=custom). A bare date includes that whole day, UTC." },
         account: {
           type: "string",
           description: "Connected account UUID or unambiguous platform name",
@@ -495,8 +496,8 @@ const RAW_TOOL_DEFINITIONS: Tool[] = [
           default: "7d",
           description: "Lookback window. Use custom with since/until.",
         },
-        since: { type: "string", description: "ISO 8601 start (range=custom)" },
-        until: { type: "string", description: "ISO 8601 end (range=custom)" },
+        since: { type: "string", description: "ISO 8601 start (range=custom). A bare date is the start of that day, UTC." },
+        until: { type: "string", description: "ISO 8601 end (range=custom). A bare date includes that whole day, UTC." },
         account: {
           type: "string",
           description: "Connected account UUID or unambiguous platform name",
@@ -581,8 +582,8 @@ const RAW_TOOL_DEFINITIONS: Tool[] = [
           default: "7d",
           description: "Lookback window. Use custom with since/until.",
         },
-        since: { type: "string", description: "ISO 8601 start (range=custom)" },
-        until: { type: "string", description: "ISO 8601 end (range=custom)" },
+        since: { type: "string", description: "ISO 8601 start (range=custom). A bare date is the start of that day, UTC." },
+        until: { type: "string", description: "ISO 8601 end (range=custom). A bare date includes that whole day, UTC." },
         account: {
           type: "string",
           description: "Connected account UUID or unambiguous platform name",
@@ -666,7 +667,7 @@ const RAW_TOOL_DEFINITIONS: Tool[] = [
   {
     name: "connect_account",
     description:
-      "Start connecting a social account. Returns an authorization_url: give the link to the user to open and approve in their browser (you cannot complete it), then call list_accounts. X (twitter_x) and Bluesky must be connected from the Social0 dashboard; the server says so.",
+      "Start connecting a social account. Returns an authorization_url: give the link to the user to open and approve in their browser (you cannot complete it), then call list_accounts. X (twitter_x), Bluesky and Mastodon must be connected from the Social0 dashboard; the server says so.",
     inputSchema: {
       type: "object",
       properties: { platform: { type: "string", enum: [...platformEnum] } },
@@ -764,7 +765,7 @@ const RAW_TOOL_DEFINITIONS: Tool[] = [
   {
     name: "set_auto_repost",
     description:
-      "Turn on or change automatic reposting of a published post: repost every interval_hours, up to max_reposts times, optionally with a message. Returns { post_id, schedule_id }.",
+      "X only (Creator/Agency plans): turn on or change automatic reposting of a published post: repost every interval_hours (default 4), up to max_reposts times (default 1), optionally with a message. Editable for 24 hours after publishing. Returns { post_id, schedule_id }.",
     inputSchema: {
       type: "object",
       properties: {

@@ -2,7 +2,7 @@
 name: social0
 description: >
   Create, schedule, and publish social media posts across Instagram, TikTok, YouTube, X, LinkedIn,
-  Facebook, Pinterest, Threads, and Bluesky via the Social0 CLI (preferred) or MCP. Covers account
+  Facebook, Pinterest, Threads, Bluesky, and Mastodon via the Social0 CLI (preferred) or MCP. Covers account
   listing, media upload, drafts, instant publish, scheduling, and per-platform publish status.
 last-updated: 2026-08-06
 metadata:
@@ -28,7 +28,7 @@ metadata:
 
 # Social0 Social Media Skill
 
-Help users draft, schedule, and publish social posts via [Social0](https://social0.app) across **9 platforms** — from chat or the terminal.
+Help users draft, schedule, and publish social posts via [Social0](https://social0.app) across **10 platforms**, from chat or the terminal.
 
 **Prefer the `social0` CLI** whenever the agent has a shell (`npx social0` or a global `social0` install). Use **MCP tools already connected by the user** only when the host has no reliable shell. Use the **REST API** only if both CLI and MCP are unavailable.
 
@@ -174,7 +174,7 @@ Provide **exactly one** of:
 
 ### Publish status
 
-After publish (CLI `social0 status` or MCP `get_publish_status`), **always poll** with the returned `tracking_id` (every 2–5s for video / multi-platform).
+After publish (CLI `social0 status` or MCP `get_publish_status`), **always poll** with the returned `tracking_id` (after 5 seconds, then every 15 to 30: checks count against the hourly request limit).
 
 | `overall_status` | Meaning |
 |------------------|---------|
@@ -201,7 +201,7 @@ After publish (CLI `social0 status` or MCP `get_publish_status`), **always poll*
 
 Canonical enums:
 
-- `instagram`, `tiktok`, `youtube`, `twitter_x`, `linkedin`, `facebook`, `pinterest`, `threads`, `bluesky`
+- `instagram`, `tiktok`, `youtube`, `twitter_x`, `linkedin`, `facebook`, `pinterest`, `threads`, `bluesky`, `mastodon`
 
 Aliases: `x` / `twitter` → `twitter_x`; `ig` → `instagram`; `fb` → `facebook`; `yt` → `youtube`; `li` → `linkedin`; `bsky` → `bluesky`; `pin` → `pinterest`.
 
@@ -221,7 +221,7 @@ Aliases: `x` / `twitter` → `twitter_x`; `ig` → `instagram`; `fb` → `facebo
 - Completing platform OAuth inside the chat (dashboard or `accounts connect` link)
 - Asking for or handling API keys / secrets in chat
 - Configuring MCP connectors or writing secret-bearing config for the user
-- Analytics, inbox, social listening
+- Social listening beyond comments on your own posts and DMs
 - Dashboard-only features not on `/v1`
 
 ## REST API (last resort)

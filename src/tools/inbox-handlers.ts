@@ -17,6 +17,7 @@ import type {
   MetricSet,
   WindowRange,
 } from "../types/index.js";
+import { CONNECTIONS_URL } from "../config.js";
 import { resolveAccountIds } from "../utils/accounts.js";
 import {
   emptyPageWithMoreNote,
@@ -62,12 +63,38 @@ type WindowInput = {
   fresh?: boolean | undefined;
 };
 
+/**
+ * One end of a custom range. A bare date means that whole day (UTC): the API reads it as
+ * midnight, which left the last day out, and answered one single day with the week before it.
+ */
+function rangeEnd(value: string, end: "since" | "until"): string {
+  const day = value.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return day;
+  return end === "since" ? `${day}T00:00:00.000Z` : `${day}T23:59:59.999Z`;
+}
+
+/** What the API would quietly replace with the last 7 days. */
+function rangeProblem(since: string | undefined, until: string | undefined): string | undefined {
+  for (const [name, value] of [["since", since], ["until", until]] as const) {
+    if (value && Number.isNaN(Date.parse(value))) return `${name} "${value}" is not an ISO 8601 date, such as 2026-12-07 or 2026-12-07T09:00:00Z.`;
+  }
+  if (since && Date.parse(since) >= Date.now()) return `since "${since}" is in the future.`;
+  if (since && until && Date.parse(since) >= Date.parse(until)) return `since "${since}" is not before until "${until}".`;
+  return undefined;
+}
+
 // `exactOptionalPropertyTypes` is on, so absent options must be omitted rather
 // than set to undefined.
 async function windowQuery(
   input: WindowInput,
 ): Promise<AnalyticsWindowQuery | { error: string }> {
-  const range = input.since || input.until ? (input.range ?? "custom") : input.range;
+  // The API reads since / until only with range=custom; hosts often fill in the
+  // default range next to them, and got the last 7 days instead.
+  const range = input.since || input.until ? "custom" : input.range;
+  const since = input.since ? rangeEnd(input.since, "since") : undefined;
+  const until = input.until ? rangeEnd(input.until, "until") : undefined;
+  const problem = rangeProblem(since, until);
+  if (problem) return { error: problem };
   let accountId: string | undefined;
   if (input.account) {
     const resolved = await resolveAccount(input.account);
@@ -76,8 +103,8 @@ async function windowQuery(
   }
   return {
     ...(range ? { range } : {}),
-    ...(input.since ? { since: input.since } : {}),
-    ...(input.until ? { until: input.until } : {}),
+    ...(since ? { since } : {}),
+    ...(until ? { until } : {}),
     ...(accountId ? { account_id: accountId } : {}),
     ...(input.fresh !== undefined ? { fresh: input.fresh } : {}),
   };
@@ -95,7 +122,8 @@ function viewsOf(m: MetricSet): number | null {
 }
 
 function metricLine(m: MetricSet): string {
-  const shares = (m.shares ?? 0) + (m.reposts ?? 0) + (m.quotes ?? 0);
+  const known = [m.shares, m.reposts, m.quotes].filter((n) => n != null);
+  const shares = known.length > 0 ? known.reduce((sum, n) => sum + n, 0) : null;
   return `${compact(viewsOf(m))} views · ${compact(m.likes)} likes · ${compact(
     m.comments,
   )} comments · ${compact(shares)} shares · ${compact(m.engagement)} engagement`;
@@ -131,7 +159,7 @@ function coverageNotes(
   }
   for (const a of data.accounts_needing_reconnect ?? []) {
     notes.push(
-      `Reconnect needed for ${a.platform}${a.username ? ` (@${a.username})` : ""} at https://social0.app/dashboard/connections`,
+      `Reconnect needed for ${a.platform}${a.username ? ` (@${a.username})` : ""} at ${CONNECTIONS_URL}`,
     );
   }
   for (const p of data.unsupported ?? []) {
@@ -149,6 +177,17 @@ function coverageNotes(
 function withNotes(body: string, notes: string[]): string {
   if (notes.length === 0) return body;
   return `${body}\n\nNotes:\n${notes.map((n) => `- ${n}`).join("\n")}`;
+}
+
+/** Publications left out of the totals: without this an outage read as no engagement. */
+function notCounted(publications: Array<{ platform: string; status: string; error?: string | null }>): string[] {
+  const counts = new Map<string, number>();
+  for (const p of publications) {
+    if (p.status === "ok") continue;
+    const why = `${p.platform} not counted: ${p.error || p.status}`;
+    counts.set(why, (counts.get(why) ?? 0) + 1);
+  }
+  return [...counts].map(([why, n]) => `${n} publication${n === 1 ? "" : "s"} on ${why}`);
 }
 
 export async function handleGetAnalytics(
@@ -190,7 +229,7 @@ export async function handleGetAnalytics(
       }
     }
 
-    return textResult(withNotes(lines.join("\n"), coverageNotes(data)));
+    return textResult(withNotes(lines.join("\n"), [...notCounted(data.publications), ...coverageNotes(data)]));
   } catch (error) {
     return handleApiError("get analytics", error);
   }
@@ -201,6 +240,11 @@ export async function handleGetPostAnalytics(
 ): Promise<CallToolResult> {
   try {
     const data = await analyticsApi.getPostAnalytics(input.post_id);
+    if (data.publications.length === 0) {
+      return textResult(
+        withNotes(`No analytics are available for post ${data.post_id}: it is not published, or its networks have no live metrics in Social0 yet.`, coverageNotes(data)),
+      );
+    }
     const lines = [
       `Post ${data.post_id}`,
       `Totals: ${metricLine(data.totals)}`,
@@ -259,6 +303,14 @@ export async function handleListInboxComments(
           ]),
         );
       }
+      if (input.unanswered_only && data.has_more && data.next_before) {
+        return textResult(
+          withNotes(
+            `All ${data.threads.length} comment threads on this page are answered, but older publications remain. Call again with before="${data.next_before}" to keep scanning.`,
+            [...pagingNotes, ...coverageNotes(data, "comments")],
+          ),
+        );
+      }
       return textResult(
         withNotes(
           input.unanswered_only
@@ -285,7 +337,8 @@ export async function handleListInboxComments(
       );
       for (const r of t.replies) {
         const rw = r.is_own ? "you" : untrusted(r.author_handle ?? r.author_name);
-        lines.push(`    ↳ ${rw}: ${untrusted(r.text)}`);
+        // Without its own id, "hide that reply" could only name the comment above it.
+        lines.push(`    ↳ ${rw}: ${untrusted(r.text)}${r.is_own ? "" : ` (comment_id=${r.id})`}`);
       }
       lines.push("");
     }
@@ -314,7 +367,7 @@ export async function handleReplyToComment(
       ...(input.media_id ? { media_id: input.media_id } : {}),
     });
     return textResult(
-      `Reply posted${result.reply_id ? ` (id ${result.reply_id})` : ""}.`,
+      `Reply posted${result.reply_id ? ` (id ${result.reply_id})` : ""}.${result.warning ? ` Warning: ${result.warning}` : ""}`,
     );
   } catch (error) {
     return handleApiError("reply to comment", error);
@@ -471,7 +524,7 @@ export async function handleReplyToDm(
       ...(input.media_id ? { media_id: input.media_id } : {}),
     });
     return textResult(
-      `Message sent${result.message_id ? ` (id ${result.message_id})` : ""}.`,
+      `Message sent${result.message_id ? ` (id ${result.message_id})` : ""}.${result.warning ? ` Warning: ${result.warning}` : ""}`,
     );
   } catch (error) {
     return handleApiError("reply to DM", error);

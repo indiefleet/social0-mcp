@@ -70,7 +70,7 @@ export const publishPostInputSchema = z.object({
   platforms: z
     .array(z.string().min(1))
     .optional()
-    .describe("Optional subset of platforms/account IDs to publish to"),
+    .describe("Platforms or account IDs that replace the post's own accounts. Leave out to publish to all of them."),
   media: z
     .array(mediaIdSchema)
     .optional()
@@ -127,7 +127,7 @@ export const uploadMediaInputSchema = z
       .min(1)
       .optional()
       .describe(
-        "Base64-encoded file bytes, or a data: URL (data:image/png;base64,...).",
+        "Base64-encoded file bytes, or a data: URL (data:image/png;base64,...). For files up to 20 MB; use url or file_path for larger ones.",
       ),
     filename: z
       .string()
@@ -209,8 +209,8 @@ const freshSchema = z
 
 const windowFields = {
   range: windowRangeSchema.optional(),
-  since: z.string().optional().describe("ISO 8601 start (range=custom)"),
-  until: z.string().optional().describe("ISO 8601 end (range=custom)"),
+  since: z.string().optional().describe("ISO 8601 start (range=custom). A bare date is the start of that day, UTC."),
+  until: z.string().optional().describe("ISO 8601 end (range=custom). A bare date includes that whole day, UTC."),
   account: accountRefSchema.optional().describe("Limit to one connected account"),
   fresh: freshSchema,
 };

@@ -146,18 +146,49 @@ const TOOL_ALIASES: Record<string, ToolName> = {
   delete_post: "delete_draft",
 };
 
-function formatZodError(error: z.ZodError): string {
+/** Where an argument belongs that agents pass to a tool that does not take it. */
+const ARGUMENT_HINTS: Record<string, Record<string, string>> = {
+  publish_now: {
+    scheduled_at: "publish_now posts at once; use schedule_content to post later.",
+    timezone: "publish_now posts at once; use schedule_content to post later.",
+  },
+  publish_post: {
+    scheduled_at: "publish_post posts at once; use schedule_post to post later.",
+    timezone: "publish_post posts at once; use schedule_post to post later.",
+    content: "Change the text with update_draft first, then publish.",
+  },
+  schedule_post: { content: "Change the text with update_draft first, then schedule." },
+};
+
+function formatZodError(name: string, error: z.ZodError): string {
   return error.issues
     .map((issue) => {
       const path = issue.path.length > 0 ? issue.path.join(".") : "input";
-      return `- ${path}: ${issue.message}`;
+      if (issue.code !== "unrecognized_keys" || issue.path.length > 0) return `- ${path}: ${issue.message}`;
+      const hints = issue.keys.map((key) => ARGUMENT_HINTS[name]?.[key]).filter(Boolean);
+      const properties = TOOL_DEFINITIONS.find((t) => t.name === name)?.inputSchema.properties ?? {};
+      const accepted = Object.keys(properties).join(", ") || "no arguments";
+      return [
+        `- ${name} does not take ${issue.keys.join(", ")}. Nothing was done. It takes: ${accepted}.`,
+        ...new Set(hints),
+      ].join(" ");
     })
     .join("\n");
 }
 
+/**
+ * Every tool refuses arguments it does not know, as its published input schema
+ * says. They used to be dropped: publish_now with a scheduled_at went live at
+ * once, and publish_post with a corrected content published the old text.
+ */
+function parseArguments(name: ToolName, args: unknown) {
+  const schema = TOOL_SCHEMAS[name]!;
+  return (schema instanceof z.ZodObject ? schema.strict() : schema).safeParse(args);
+}
+
 function resolveToolName(raw: string): ToolName | undefined {
-  if (raw in TOOL_SCHEMAS) return raw as ToolName;
-  return TOOL_ALIASES[raw];
+  if (Object.hasOwn(TOOL_SCHEMAS, raw)) return raw as ToolName;
+  return Object.hasOwn(TOOL_ALIASES, raw) ? TOOL_ALIASES[raw] : undefined;
 }
 
 export function createMcpServer(): Server {
@@ -200,27 +231,19 @@ export function createMcpServer(): Server {
       };
     }
 
-    const schema = TOOL_SCHEMAS[name];
-    if (!schema) {
-      return {
-        content: [{ type: "text", text: `Unknown tool: ${request.params.name}` }],
-        isError: true,
-      };
-    }
-
     // workspace_id is read here for every scoped tool, not by handlers: the
     // API client appends it to each request made while this call runs.
     const accountLevel = ACCOUNT_LEVEL_TOOLS.has(name);
     const { workspace_id, ...args } = request.params.arguments ?? {};
     const workspace = workspaceInputSchema.safeParse({ workspace_id: accountLevel ? undefined : workspace_id });
-    const parsed = schema.safeParse(accountLevel ? (request.params.arguments ?? {}) : args);
+    const parsed = parseArguments(name, args);
     if (!parsed.success || !workspace.success) {
       const error = workspace.success ? (parsed.error as z.ZodError) : workspace.error;
       return {
         content: [
           {
             type: "text",
-            text: `Invalid input for ${name}:\n${formatZodError(error)}`,
+            text: `Invalid input for ${name}:\n${formatZodError(name, error)}`,
           },
         ],
         isError: true,

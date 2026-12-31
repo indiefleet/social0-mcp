@@ -1,6 +1,6 @@
-import { idempotencyKeyFor } from "../lib/idempotency.js";
+import { forgetPosts, idempotencyKeyFor, isRepeatedAnswer, rememberedPost, rememberPost } from "../lib/idempotency.js";
 import type { ListPostsResponse, PostDetail, PostSummary, ScheduleResult } from "../types/index.js";
-import { apiClient } from "./client.js";
+import { apiClient, Social0ApiError } from "./client.js";
 
 export interface CreatePostPayload {
   content: string;
@@ -46,6 +46,29 @@ function buildQuery(params: ListPostsParams): string {
   return qs ? `?${qs}` : "";
 }
 
+/** The API may tidy whitespace; that is not a change. */
+const withoutSpace = (text: string) => text.replace(/\s+/g, "");
+
+/**
+ * Before a request is repeated: if the post it made was deleted or rewritten
+ * since, in the dashboard or another app, it is a new request. The API would
+ * answer it with the old one, which then read as created or scheduled. Changes
+ * made through this server release the key at once (`forgetPosts`).
+ */
+async function releaseIfDeleted(tool: string, body: unknown, explicitKey: string | undefined): Promise<void> {
+  const postId = explicitKey ? undefined : rememberedPost(tool, body);
+  if (!postId) return;
+  const { content } = body as { content?: string };
+  await getPost(postId).then(
+    (post) => {
+      if (content !== undefined && post.content !== undefined && withoutSpace(post.content) !== withoutSpace(content)) forgetPosts([postId]);
+    },
+    (error: unknown) => {
+      if (error instanceof Social0ApiError && error.status === 404) forgetPosts([postId]);
+    },
+  );
+}
+
 /**
  * Every create/publish call sends an Idempotency-Key: the caller's, or one
  * derived from the request (see `idempotencyKeyFor`), so a retried tool call
@@ -55,13 +78,18 @@ export async function createPost(
   payload: CreatePostPayload,
   idempotencyKey?: string,
 ): Promise<{ id: string }> {
-  return apiClient.post<{ id: string }>("/posts", payload, {
+  await releaseIfDeleted("create_draft", payload, idempotencyKey);
+  const created = await apiClient.post<{ id: string }>("/posts", payload, {
     idempotencyKey: idempotencyKeyFor("create_draft", payload, idempotencyKey),
   });
+  rememberPost("create_draft", payload, created.id);
+  return created;
 }
 
 export async function updatePost(postId: string, payload: UpdatePostPayload): Promise<PostDetail> {
-  return apiClient.patch<PostDetail>(`/posts/${postId}`, payload);
+  const post = await apiClient.patch<PostDetail>(`/posts/${postId}`, payload);
+  forgetPosts([postId]);
+  return post;
 }
 
 export async function deletePost(postId: string): Promise<void> {
@@ -75,6 +103,12 @@ export async function listPosts(params: ListPostsParams = {}): Promise<ListPosts
 export async function getPost(postId: string): Promise<PostDetail> {
   return apiClient.get<PostDetail>(`/posts/${postId}`);
 }
+
+/**
+ * Set when the API answered a retry with the stored 202 of the first call and
+ * that call's publish job has since failed: nothing was sent again.
+ */
+export type ReplayedFailure = { job_status?: "failed" | "partial"; message?: string };
 
 /**
  * What a `publish_post` call changed on the post before publishing it
@@ -96,25 +130,29 @@ export async function publishPost(
   stream_url: string;
   /** Set when only some accounts could be queued; the rest are marked failed. */
   warning?: string;
-}> {
+} & ReplayedFailure> {
   // The publish request body is empty, so the API's body check cannot tell two
   // calls apart. Without the changes in the derived key, a retry that fixed
   // the post (other media, other accounts) inside the window got the first
   // call's stored answer back, a 400 included, and published nothing.
-  return apiClient.post(`/posts/${postId}/publish`, undefined, {
+  const started = await apiClient.post<Awaited<ReturnType<typeof publishPost>>>(`/posts/${postId}/publish`, undefined, {
     idempotencyKey: idempotencyKeyFor(
       "publish_post",
       { post_id: postId, ...changes },
       idempotencyKey,
     ),
   });
+  forgetPosts([postId]);
+  return started;
 }
 
 export async function schedulePost(
   postId: string,
   payload: SchedulePostPayload,
 ): Promise<{ post_id: string; scheduled_at: string; status: "scheduled" }> {
-  return apiClient.post(`/posts/${postId}/schedule`, payload);
+  const scheduled = await apiClient.post<{ post_id: string; scheduled_at: string; status: "scheduled" }>(`/posts/${postId}/schedule`, payload);
+  forgetPosts([postId]);
+  return scheduled;
 }
 
 export async function publishNow(
@@ -127,7 +165,7 @@ export async function publishNow(
   stream_url: string;
   /** Set when only some accounts could be queued; the rest are marked failed. */
   warning?: string;
-}> {
+} & ReplayedFailure> {
   return apiClient.post("/posts/publish", payload, {
     idempotencyKey: idempotencyKeyFor("publish_now", payload, idempotencyKey),
   });
@@ -137,32 +175,45 @@ export async function scheduleContent(
   payload: CreatePostPayload & SchedulePostPayload,
   idempotencyKey?: string,
 ): Promise<ScheduleResult> {
-  return apiClient.post("/posts/schedule", payload, {
+  await releaseIfDeleted("schedule_content", payload, idempotencyKey);
+  const scheduled = await apiClient.post<ScheduleResult>("/posts/schedule", payload, {
     idempotencyKey: idempotencyKeyFor("schedule_content", payload, idempotencyKey),
   });
+  rememberPost("schedule_content", payload, scheduled.post_id);
+  return scheduled;
 }
 
 export type { PostSummary };
 
 export async function bulkDeletePosts(
   ids: string[],
-): Promise<{ deleted: number; failed: { id: string; error: string }[] }> {
+): Promise<{ deleted: string[]; failed: { id: string; error: string }[] }> {
   return apiClient.post("/posts/bulk-delete", { ids });
 }
 
-export async function duplicatePost(postId: string, idempotencyKey?: string): Promise<{ id: string }> {
-  return apiClient.post(`/posts/${postId}/duplicate`, undefined, {
+export async function duplicatePost(
+  postId: string,
+  idempotencyKey?: string,
+): Promise<{ id: string; /** The copy an earlier identical call made. */ repeated?: true }> {
+  await releaseIfDeleted("duplicate_post", { post_id: postId }, idempotencyKey);
+  const earlier = idempotencyKey ? undefined : rememberedPost("duplicate_post", { post_id: postId });
+  const copy = await apiClient.post<{ id: string }>(`/posts/${postId}/duplicate`, undefined, {
     idempotencyKey: idempotencyKeyFor("duplicate_post", { post_id: postId }, idempotencyKey),
   });
+  rememberPost("duplicate_post", { post_id: postId }, copy.id);
+  return earlier !== undefined && earlier === copy.id.toLowerCase() ? { ...copy, repeated: true } : copy;
 }
 
 export async function postAgain(
   postId: string,
   idempotencyKey?: string,
-): Promise<{ post_id: string; tracking_id: string | null; stream_url: string | null; warning?: string }> {
-  return apiClient.post(`/posts/${postId}/post-again`, undefined, {
+): Promise<{ post_id: string; tracking_id: string | null; stream_url: string | null; warning?: string; repeated?: true } & ReplayedFailure> {
+  const again = await apiClient.post<Awaited<ReturnType<typeof postAgain>>>(`/posts/${postId}/post-again`, undefined, {
     idempotencyKey: idempotencyKeyFor("post_again", { post_id: postId }, idempotencyKey),
   });
+  // With a key of its own the caller asked for the same answer.
+  const repeated = !idempotencyKey && isRepeatedAnswer("post_again", { post_id: postId }, again.post_id);
+  return repeated ? { ...again, repeated: true } : again;
 }
 
 export interface AutoPlugPayload {

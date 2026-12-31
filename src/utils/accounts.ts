@@ -1,6 +1,7 @@
+import { CONNECTIONS_URL } from "../config.js";
 import type { ConnectedAccount, Platform } from "../types/index.js";
 import { SUPPORTED_PLATFORMS } from "../types/index.js";
-import { isUuid } from "../utils/index.js";
+import { isUuid, truncate } from "../utils/index.js";
 
 const PLATFORM_ALIASES: Record<string, Platform> = {
   linkedin: "linkedin",
@@ -20,11 +21,19 @@ const PLATFORM_ALIASES: Record<string, Platform> = {
   threads: "threads",
   bluesky: "bluesky",
   bsky: "bluesky",
+  mastodon: "mastodon",
+  masto: "mastodon",
 };
 
 export function normalizePlatform(value: string): Platform | null {
   const key = value.trim().toLowerCase();
   return PLATFORM_ALIASES[key] ?? (SUPPORTED_PLATFORMS.includes(key as Platform) ? (key as Platform) : null);
+}
+
+/** Connected, but not usable now. "Not connected" sent the user to connect it a second time. */
+function inactiveMessage(accounts: ConnectedAccount[]): string {
+  const names = accounts.map((a) => `${a.platform} account${a.username ? ` @${a.username}` : ` ${a.id}`}`).join(", ");
+  return `The ${names} is not active (its login expired, or it is over the plan's account limit). Reconnect or enable it at ${CONNECTIONS_URL}`;
 }
 
 export function resolveAccountIds(
@@ -37,9 +46,12 @@ export function resolveAccountIds(
 
   for (const item of platforms) {
     if (isUuid(item)) {
-      const match = activeAccounts.find((a) => a.id === item);
+      const match = activeAccounts.find((a) => a.id.toLowerCase() === item.toLowerCase());
+      const inactive = accounts.find((a) => a.id.toLowerCase() === item.toLowerCase());
       if (match) {
         accountIds.push(match.id);
+      } else if (inactive) {
+        errors.push(inactiveMessage([inactive]));
       } else {
         errors.push(`No active connected account found for ID ${item}`);
       }
@@ -53,8 +65,11 @@ export function resolveAccountIds(
     }
 
     const matches = activeAccounts.filter((a) => a.platform === platform);
-    if (matches.length === 0) {
-      errors.push(`No connected ${platform} account. Connect it at https://social0.app/dashboard/connections`);
+    const inactive = accounts.filter((a) => a.platform === platform && !a.is_active);
+    if (matches.length === 0 && inactive.length > 0) {
+      errors.push(inactiveMessage(inactive));
+    } else if (matches.length === 0) {
+      errors.push(`No connected ${platform} account. Connect it at ${CONNECTIONS_URL}`);
     } else if (matches.length > 1) {
       const options = matches
         .map((a) => `${a.id}${a.username ? ` (@${a.username})` : ""}`)
@@ -72,7 +87,7 @@ export function resolveAccountIds(
 
 export function formatAccountsList(accounts: ConnectedAccount[]): string {
   if (accounts.length === 0) {
-    return "No connected accounts. Connect platforms at https://social0.app/dashboard/connections";
+    return "No connected accounts. Connect platforms at " + CONNECTIONS_URL;
   }
 
   return accounts
@@ -90,7 +105,7 @@ export function formatPostSummary(post: {
   status: string;
   scheduled_at?: string | null;
 }): string {
-  const preview = post.content.length > 80 ? `${post.content.slice(0, 80)}…` : post.content;
+  const preview = truncate(post.content, 80);
   const schedule = post.scheduled_at ? ` scheduled=${post.scheduled_at}` : "";
   return `id=${post.id} [${post.status}]${schedule} — "${preview}"`;
 }

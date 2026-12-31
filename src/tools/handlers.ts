@@ -1,4 +1,5 @@
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { forgetPosts } from "../lib/idempotency.js";
 import { scheduleTime } from "../lib/schedule-time.js";
 import { Social0ApiError } from "../api/client.js";
 import { accountsApi, mediaApi, postsApi, publishApi, webhooksApi } from "../api/index.js";
@@ -28,8 +29,9 @@ import type {
   UpdatePostInput,
   UploadMediaInput,
 } from "../schemas/tools.js";
-import type { Platform } from "../types/index.js";
+import type { Platform, PostDetail } from "../types/index.js";
 import { formatAccountsList, formatPostSummary, resolveAccountIds } from "../utils/accounts.js";
+import { getRequestWorkspaceId } from "../request-context.js";
 import { formatToolError, isUuid, resolveUploadMediaInput } from "../utils/index.js";
 import { resolvePostFormFromMediaIds, validatePlatformsForForm } from "../utils/post-form.js";
 
@@ -44,12 +46,10 @@ function jsonResult(data: unknown): CallToolResult {
   return textResult(JSON.stringify(data, null, 2));
 }
 
-function handleApiError(context: string, error: unknown): CallToolResult {
-  if (error instanceof Social0ApiError) {
-    return textResult(formatToolError(context, error.toToolMessage()), true);
-  }
-  const message = error instanceof Error ? error.message : String(error);
-  return textResult(formatToolError(context, message), true);
+function handleApiError(context: string, error: unknown, changed?: string): CallToolResult {
+  const message = error instanceof Social0ApiError ? error.toToolMessage() : error instanceof Error ? error.message : String(error);
+  const note = changed ? ` Before this failed, ${changed}. That edit stays.` : "";
+  return textResult(formatToolError(context, `${message}${note}`), true);
 }
 
 /**
@@ -94,19 +94,23 @@ async function resolveAccountsForPost(
   return { accountIds };
 }
 
+/** `error` ends the call; `changed` says what the edit before the publish or schedule did to the post. */
+type TargetsUpdate = { error?: CallToolResult; changed?: string };
+
 async function updateExistingPostTargets(input: {
-  context: string;
+  context: "publish post" | "schedule post";
   postId: string;
   platforms?: string[];
   media?: string[];
   platform_options?: Record<string, unknown>;
-}): Promise<CallToolResult | null> {
+}): Promise<TargetsUpdate> {
+  const refuse = (reason: string): TargetsUpdate => ({ error: textResult(formatToolError(input.context, reason), true) });
   if (
     input.platforms === undefined &&
     input.media === undefined &&
     input.platform_options === undefined
   ) {
-    return null;
+    return {};
   }
 
   const [post, accounts] = await Promise.all([
@@ -114,11 +118,21 @@ async function updateExistingPostTargets(input: {
     accountsApi.listAccounts(),
   ]);
 
+  // Already sent, so this repeats a call that timed out: its edit went in the
+  // first time. Go on to the publish request, whose Idempotency-Key gets the
+  // first call's answer, instead of reporting a publish that worked as failed.
+  if (post.status === "publishing" || post.status === "published") return {};
+  if (post.status === "failed" || post.status === "partial") {
+    return refuse(
+      `This post was already published with status "${post.status}", so its accounts, media and options can no longer change. To send it again to the accounts that failed, call publish_post with only post_id (and a new idempotency_key). To publish a changed version, use duplicate_post and edit the copy.`,
+    );
+  }
+
   let accountIds: string[];
   if (input.platforms !== undefined) {
     const resolved = resolveAccountIds(input.platforms, accounts);
     if (resolved.errors.length > 0) {
-      return textResult(formatToolError(input.context, resolved.errors.join("; ")), true);
+      return refuse(resolved.errors.join("; "));
     }
     accountIds = resolved.accountIds;
   } else {
@@ -128,17 +142,28 @@ async function updateExistingPostTargets(input: {
   }
 
   if (accountIds.length === 0) {
-    return textResult(formatToolError(input.context, "No valid target accounts"), true);
+    return refuse("No valid target accounts");
+  }
+
+  const names = new Map(accounts.map((a) => [a.id, `${a.platform}${a.username ? ` @${a.username}` : ""}`]));
+  const dropped = [...new Set(post.platforms.map((p) => p.connected_account_id))]
+    .filter((id) => id && !accountIds.includes(id))
+    .map((id) => names.get(id) ?? id);
+  // "Put it on X now" used to take the post off the other accounts it was scheduled for, without a word.
+  if (input.context === "publish post" && post.status === "scheduled" && dropped.length > 0) {
+    return refuse(
+      `This post is also scheduled for ${dropped.join(", ")}, and publishing it only to the accounts you named would cancel that. Nothing was changed. To publish everywhere now, leave out platforms. To publish to the named accounts now and keep the rest scheduled: duplicate_post, then publish_post on the copy with platforms set to the named accounts, then update_draft on this post with platforms set to the accounts that stay scheduled.`,
+    );
   }
 
   const media = input.media ?? post.media_ids;
   const { form, mediaErrors } = await resolvePostFormFromMediaIds(media);
   if (mediaErrors.length > 0) {
-    return textResult(formatToolError(input.context, mediaErrors.join("; ")), true);
+    return refuse(mediaErrors.join("; "));
   }
   const formErrors = validatePlatformsForForm(form, accountIds, accounts, media);
   if (formErrors.length > 0) {
-    return textResult(formatToolError(input.context, formErrors.join("; ")), true);
+    return refuse(formErrors.join("; "));
   }
 
   const payload: Parameters<typeof postsApi.updatePost>[1] = {};
@@ -148,9 +173,11 @@ async function updateExistingPostTargets(input: {
 
   if (Object.keys(payload).length > 0) {
     await postsApi.updatePost(input.postId, payload);
+    const what = Object.keys(payload).map((key) => (key === "platforms" ? "accounts" : key.replace("_", " "))).join(", ");
+    return { changed: `the post's ${what} were changed${dropped.length > 0 ? `, and it no longer goes to ${dropped.join(", ")}` : ""}` };
   }
 
-  return null;
+  return {};
 }
 
 /**
@@ -160,13 +187,23 @@ async function updateExistingPostTargets(input: {
  * user, and must follow the job rather than publish again, which would post a
  * second time to the accounts that were queued.
  */
-function publishStartedMessage(started: string, result: { tracking_id: string; warning?: string }): {
-  message: string;
-  warning?: string;
-} {
-  const follow = `Use get_publish_status with tracking_id=${result.tracking_id} to monitor.`;
-  if (!result.warning) return { message: `${started} ${follow}` };
+function publishStartedMessage(
+  started: string,
+  result: { tracking_id: string; warning?: string } & postsApi.ReplayedFailure,
+): { success: boolean; message: string; warning?: string; job_status?: string } {
+  // The job is only visible in the workspace it was started in.
+  const workspaceId = getRequestWorkspaceId();
+  const follow = `Use get_publish_status with tracking_id=${result.tracking_id}${workspaceId ? ` and workspace_id=${workspaceId}` : ""} to monitor.`;
+  if (result.job_status) {
+    return {
+      success: false,
+      job_status: result.job_status,
+      message: `${result.message ?? "This repeats an earlier call whose publish job has since failed. Nothing was sent again."} In this server, publish_post with this post_id and a new idempotency_key sends the post again to the accounts that failed only.`,
+    };
+  }
+  if (!result.warning) return { success: true, message: `${started} ${follow}` };
   return {
+    success: true,
     warning: result.warning,
     message: `Only part of this post was queued: ${result.warning} The accounts that were not queued are marked failed on the post. Tell the user which ones. Do not publish again to retry them: that would post a second time to the accounts that were queued. ${follow}`,
   };
@@ -202,7 +239,18 @@ export async function handleCreatePost(input: CreatePostInput): Promise<CallTool
       input.idempotency_key,
     );
 
-    const post = await postsApi.getPost(created.id);
+    // The draft exists either way: a failed read is not a failed create.
+    // Except when it is gone: the API answered a repeat of an earlier call with a draft deleted since.
+    const post = await postsApi.getPost(created.id).catch((error: unknown) => {
+      if (error instanceof Social0ApiError && error.status === 404) return null;
+      return { id: created.id };
+    });
+    if (!post) {
+      return textResult(
+        formatToolError("create draft", `This repeats an earlier call whose draft (${created.id}) was deleted since. Nothing was created. To make it again, pass a new idempotency_key.`),
+        true,
+      );
+    }
 
     return jsonResult({
       success: true,
@@ -212,6 +260,31 @@ export async function handleCreatePost(input: CreatePostInput): Promise<CallTool
   } catch (error) {
     return handleApiError("create draft", error);
   }
+}
+
+/**
+ * An account can have its own text or media on a post (platform_options, or the dashboard's
+ * per-network editor). It publishes that, whatever the post's own text now says.
+ */
+function ownVersionsWarning(post: PostDetail, sent: { content?: string | undefined; media?: string[] | undefined }): string | undefined {
+  const captions = (post.metadata?.accountCaptions ?? {}) as Record<string, unknown>;
+  const media = (post.metadata?.accountMedia ?? {}) as Record<string, unknown>;
+  const targets = (post.platforms ?? []).filter((p) => p.connected_account_id);
+  const own = [
+    ...(sent.content === undefined
+      ? []
+      : targets
+          .filter((p) => typeof captions[p.connected_account_id] === "string" && String(captions[p.connected_account_id]).trim() !== sent.content!.trim())
+          .map((p) => `${p.platform} publishes its own text: ${JSON.stringify(captions[p.connected_account_id])}`)),
+    ...(sent.media === undefined
+      ? []
+      : targets
+          .filter((p) => Array.isArray(media[p.connected_account_id]) && JSON.stringify(media[p.connected_account_id]) !== JSON.stringify(sent.media))
+          .map((p) => `${p.platform} publishes its own media`)),
+  ];
+  return own.length > 0
+    ? `Not every account gets this change. ${own.join(". ")}. To change that too, call update_draft with platform_options.<platform>.content or .media.`
+    : undefined;
 }
 
 export async function handleUpdatePost(input: UpdatePostInput): Promise<CallToolResult> {
@@ -241,7 +314,8 @@ export async function handleUpdatePost(input: UpdatePostInput): Promise<CallTool
     }
 
     const post = await postsApi.updatePost(input.post_id, payload);
-    return jsonResult({ success: true, post });
+    const warning = ownVersionsWarning(post, input);
+    return jsonResult({ success: true, post, ...(warning ? { warning } : {}) });
   } catch (error) {
     return handleApiError("update draft", error);
   }
@@ -250,6 +324,7 @@ export async function handleUpdatePost(input: UpdatePostInput): Promise<CallTool
 export async function handleDeletePost(input: DeletePostInput): Promise<CallToolResult> {
   try {
     await postsApi.deletePost(input.post_id);
+    forgetPosts([input.post_id]);
     return jsonResult({
       success: true,
       message: `Unpublished draft/schedule ${input.post_id} deleted from Social0. Published network posts are unaffected and cannot be deleted via this tool.`,
@@ -321,15 +396,17 @@ export async function handleGetPost(input: GetPostInput): Promise<CallToolResult
 }
 
 export async function handlePublishPost(input: PublishPostInput): Promise<CallToolResult> {
+  let changed: string | undefined;
   try {
-    const updateError = await updateExistingPostTargets({
+    const update = await updateExistingPostTargets({
       context: "publish post",
       postId: input.post_id,
       ...(input.platforms !== undefined ? { platforms: input.platforms } : {}),
       ...(input.media !== undefined ? { media: input.media } : {}),
       ...(input.platform_options !== undefined ? { platform_options: input.platform_options } : {}),
     });
-    if (updateError) return updateError;
+    if (update.error) return update.error;
+    changed = update.changed;
 
     const result = await postsApi.publishPost(input.post_id, input.idempotency_key, {
       ...(input.platforms !== undefined ? { platforms: input.platforms } : {}),
@@ -337,28 +414,43 @@ export async function handlePublishPost(input: PublishPostInput): Promise<CallTo
       ...(input.platform_options !== undefined ? { platform_options: input.platform_options } : {}),
     });
 
+    // The API answers a repeated call with its first answer. If the post was scheduled in between,
+    // it goes out then, not now. A failed read says nothing about it.
+    const now = result.job_status ? undefined : await postsApi.getPost(input.post_id).catch(() => undefined);
+    if (now?.status === "scheduled") {
+      return textResult(
+        formatToolError(
+          "publish post",
+          `This repeats an earlier call, and the post was scheduled${now.scheduled_at ? ` for ${now.scheduled_at}` : ""} since. Nothing was published now. To publish it now, pass a new idempotency_key.`,
+        ),
+        true,
+      );
+    }
+
     return jsonResult({
-      success: true,
       tracking_id: result.tracking_id,
       status: result.status,
       stream_url: result.stream_url,
       ...publishStartedMessage("Publishing started.", result),
+      ...(changed ? { changed } : {}),
     });
   } catch (error) {
-    return handleApiError("publish post", error);
+    return handleApiError("publish post", error, changed);
   }
 }
 
 export async function handleSchedulePost(input: SchedulePostInput): Promise<CallToolResult> {
+  let changed: string | undefined;
   try {
-    const updateError = await updateExistingPostTargets({
+    const update = await updateExistingPostTargets({
       context: "schedule post",
       postId: input.post_id,
       ...(input.platforms !== undefined ? { platforms: input.platforms } : {}),
       ...(input.media !== undefined ? { media: input.media } : {}),
       ...(input.platform_options !== undefined ? { platform_options: input.platform_options } : {}),
     });
-    if (updateError) return updateError;
+    if (update.error) return update.error;
+    changed = update.changed;
 
     const { timezone, warning } = scheduleTime(input.scheduled_at, input.timezone);
     const result = await postsApi.schedulePost(input.post_id, {
@@ -370,10 +462,11 @@ export async function handleSchedulePost(input: SchedulePostInput): Promise<Call
       success: true,
       ...result,
       message: `Post scheduled for ${result.scheduled_at} (UTC).`,
+      ...(changed ? { changed } : {}),
       ...(warning ? { warning } : {}),
     });
   } catch (error) {
-    return handleApiError("schedule post", error);
+    return handleApiError("schedule post", error, changed);
   }
 }
 
@@ -426,7 +519,6 @@ export async function handlePublishNow(input: PublishNowInput): Promise<CallTool
     );
 
     return jsonResult({
-      success: true,
       post_id: result.post_id,
       tracking_id: result.tracking_id,
       status: result.status,
@@ -436,6 +528,27 @@ export async function handlePublishNow(input: PublishNowInput): Promise<CallTool
   } catch (error) {
     return handleApiError("publish now", error);
   }
+}
+
+/**
+ * The API answers a repeated call with what it answered first, for 24 hours. If that post was
+ * deleted, moved or turned into a draft since, "scheduled" would not be true.
+ */
+async function replayedPostProblem(result: { post_id: string; scheduled_at: string }): Promise<string | undefined> {
+  let now: string | undefined;
+  try {
+    const post = await postsApi.getPost(result.post_id);
+    if (post.status === "draft") now = "is a draft now";
+    else if (post.status === "scheduled" && post.scheduled_at && Date.parse(post.scheduled_at) !== Date.parse(result.scheduled_at)) {
+      now = `is scheduled for ${post.scheduled_at} now`;
+    }
+  } catch (error) {
+    // Any other failed read says nothing about the post: it is scheduled.
+    if (error instanceof Social0ApiError && error.status === 404) now = "was deleted since";
+  }
+  return now
+    ? `This repeats an earlier call, and the post made then (${result.post_id}) ${now}. Nothing new was scheduled. To schedule this as a new post, pass a new idempotency_key.`
+    : undefined;
 }
 
 export async function handleScheduleContent(input: ScheduleContentInput): Promise<CallToolResult> {
@@ -461,6 +574,9 @@ export async function handleScheduleContent(input: ScheduleContentInput): Promis
       },
       input.idempotency_key,
     );
+
+    const problem = await replayedPostProblem(result);
+    if (problem) return textResult(formatToolError("schedule content", problem), true);
 
     return jsonResult({
       success: true,
@@ -504,11 +620,13 @@ export async function handleSuggestBestPlatforms(
 ): Promise<CallToolResult> {
   try {
     let connectedPlatforms: Platform[] | undefined;
+    let inactivePlatforms: Platform[] | undefined;
     try {
       const accounts = await accountsApi.listAccounts();
       connectedPlatforms = accounts
         .filter((a) => a.is_active)
         .map((a) => a.platform as Platform);
+      inactivePlatforms = accounts.filter((a) => !a.is_active).map((a) => a.platform as Platform);
     } catch {
       // Fall back to offline heuristics if accounts cannot be fetched.
     }
@@ -530,6 +648,7 @@ export async function handleSuggestBestPlatforms(
       ...(input.media_is_video !== undefined ? { mediaIsVideo: input.media_is_video } : {}),
       ...(input.media_type ? { mediaType: input.media_type } : {}),
       ...(connectedPlatforms ? { connectedPlatforms } : {}),
+      ...(inactivePlatforms ? { inactivePlatforms } : {}),
     });
 
     const recommended = suggestions.filter((s) => s.recommended).map((s) => s.platform);
@@ -582,25 +701,31 @@ export const handleDisconnectAccount = (input: DisconnectAccountInput) =>
   );
 
 export const handleDeletePosts = (input: DeletePostsInput) =>
-  jsonCall("delete posts", () => postsApi.bulkDeletePosts(input.ids));
+  jsonCall("delete posts", async () => {
+    const result = await postsApi.bulkDeletePosts(input.ids);
+    if (Array.isArray(result.deleted)) forgetPosts(result.deleted);
+    return result;
+  });
 
 export const handleDuplicatePost = (input: PostActionInput) =>
   jsonCall(
     "duplicate post",
     () => postsApi.duplicatePost(input.post_id, input.idempotency_key),
-    (d: { id: string }) => `Draft copy created (${d.id}). Edit it with update_draft, then publish_post or schedule_post.`,
+    (d: Awaited<ReturnType<typeof postsApi.duplicatePost>>) =>
+      d.repeated
+        ? `This repeats an earlier call: ${d.id} is the copy made then, and nothing new was created. For another copy, pass a new idempotency_key.`
+        : `Draft copy created (${d.id}). Edit it with update_draft, then publish_post or schedule_post.`,
   );
 
 export const handlePostAgain = (input: PostActionInput) =>
   jsonCall(
     "post again",
     () => postsApi.postAgain(input.post_id, input.idempotency_key),
-    (d: { tracking_id: string | null; warning?: string }) =>
-      d.tracking_id
-        ? publishStartedMessage("Published as a new post.", {
-            tracking_id: d.tracking_id,
-            ...(d.warning ? { warning: d.warning } : {}),
-          }).message
+    (d: Awaited<ReturnType<typeof postsApi.postAgain>>) =>
+      d.repeated && !d.job_status
+        ? `This repeats an earlier call: ${d.post_id} is the post made then, and nothing new was sent. To publish it once more, pass a new idempotency_key.`
+        : d.tracking_id
+        ? publishStartedMessage("Published as a new post.", { ...d, tracking_id: d.tracking_id }).message
         : "New post created.",
   );
 
@@ -655,7 +780,15 @@ export const handleUpdateWebhook = ({ webhook_id, ...body }: UpdateWebhookInput)
   );
 
 export const handleDeleteWebhook = (input: WebhookIdInput) =>
-  jsonCall("delete webhook", () => webhooksApi.deleteWebhook(input.webhook_id), "Webhook deleted.");
+  jsonCall(
+    "delete webhook",
+    async () => {
+      // The API answers a delete the same for a webhook that isn't there.
+      await webhooksApi.getWebhook(input.webhook_id);
+      await webhooksApi.deleteWebhook(input.webhook_id);
+    },
+    "Webhook deleted.",
+  );
 
 export const handleListWebhookDeliveries = ({ webhook_id, ...query }: ListWebhookDeliveriesInput) =>
   jsonCall("list webhook deliveries", () =>

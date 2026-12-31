@@ -3,6 +3,7 @@ import {
   platformsForForm,
   type PostForm,
 } from "../lib/content-types.js";
+import { CONNECTIONS_URL } from "../config.js";
 import type { Platform, PlatformSuggestion } from "../types/index.js";
 import { SUPPORTED_PLATFORMS } from "../types/index.js";
 import { inferPostForm } from "../utils/post-form.js";
@@ -17,6 +18,7 @@ const PLATFORM_LABELS: Record<Platform, string> = {
   twitter_x: "X (Twitter)",
   threads: "Threads",
   bluesky: "Bluesky",
+  mastodon: "Mastodon",
 };
 
 const FORM_PRIORITY: Record<PostForm, Platform[]> = {
@@ -29,6 +31,7 @@ const FORM_PRIORITY: Record<PostForm, Platform[]> = {
     "twitter_x",
     "threads",
     "bluesky",
+    "mastodon",
     "pinterest",
   ],
   image: [
@@ -39,6 +42,7 @@ const FORM_PRIORITY: Record<PostForm, Platform[]> = {
     "twitter_x",
     "threads",
     "bluesky",
+    "mastodon",
     "tiktok",
     "youtube",
   ],
@@ -49,6 +53,7 @@ const FORM_PRIORITY: Record<PostForm, Platform[]> = {
     "linkedin",
     "facebook",
     "bluesky",
+    "mastodon",
     "pinterest",
     "tiktok",
     "youtube",
@@ -58,6 +63,7 @@ const FORM_PRIORITY: Record<PostForm, Platform[]> = {
     "twitter_x",
     "threads",
     "bluesky",
+    "mastodon",
     "facebook",
     "instagram",
     "youtube",
@@ -114,7 +120,7 @@ function scorePlatform(
             : "Works for audience updates with native video",
       };
     }
-    if (platform === "twitter_x" || platform === "threads" || platform === "bluesky") {
+    if (platform === "twitter_x" || platform === "threads" || platform === "bluesky" || platform === "mastodon") {
       return {
         recommended: words <= 80,
         reason:
@@ -193,6 +199,12 @@ function scorePlatform(
         reason:
           chars <= 300 ? "Short updates fit Bluesky" : "Consider shortening for Bluesky",
       };
+    case "mastodon":
+      return {
+        recommended: chars <= 500,
+        reason:
+          chars <= 500 ? "Fits Mastodon's usual 500 characters" : "Over Mastodon's usual 500 characters; some servers allow more",
+      };
     case "facebook":
       return { recommended: true, reason: "Text and link posts supported" };
     default:
@@ -209,6 +221,8 @@ export function suggestPlatforms(input: {
   mediaIsVideo?: boolean;
   mediaType?: "none" | "image" | "video" | "collection";
   connectedPlatforms?: Platform[];
+  /** Connected, but with an expired login or over the plan's limit. */
+  inactivePlatforms?: Platform[];
 }): PlatformSuggestion[] {
   const form = inferPostFormForSuggestion(input);
   const supported = new Set(platformsForForm(form));
@@ -223,7 +237,9 @@ export function suggestPlatforms(input: {
       suggestions.push({
         platform,
         recommended: false,
-        reason: `${label} is not connected — connect at social0.app/dashboard/connections`,
+        reason: input.inactivePlatforms?.includes(platform)
+          ? `The ${label} account is not active: reconnect or enable it at ${CONNECTIONS_URL}`
+          : `${label} is not connected: connect at ${CONNECTIONS_URL}`,
       });
       continue;
     }
